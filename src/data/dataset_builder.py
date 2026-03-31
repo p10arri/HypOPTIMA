@@ -123,6 +123,7 @@ class NineClassesDatasetSaver(DatasetSaver):
         dicom_file = dicom.dcmread(path)
         image = dicom_file.pixel_array
         if len(image.shape) > 2:
+            # timeseries/volumetric data ignored. Select middle bscan from volume
             image = image[image.shape[0] // 2]
         image = cv2.normalize(image, None, 0, 255, cv2.NORM_MINMAX)
         return np.uint8(image)

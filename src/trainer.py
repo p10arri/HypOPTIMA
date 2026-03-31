@@ -5,7 +5,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 from torch.optim import Optimizer
-from torch.optim.lr_scheduler import OneCycleLR
+from torch.optim.lr_scheduler import _LRScheduler
 
 from tqdm import tqdm
 from omegaconf import DictConfig, OmegaConf
@@ -404,7 +404,7 @@ class Trainer:
 
         wandb.finish()
 
-    def simple_fit(self):
+    def simple_fit(self, lr:float):
         """Standard end-to-end classification training."""
         logger.info(f">>> STARTING SIMPLE CLASSIFICATION TRAINING")
         self.training_stage = "standard_classification"
@@ -415,7 +415,7 @@ class Trainer:
             
         self.optimizer = torch.optim.AdamW(
             self.model.parameters(), 
-            lr=self.cfg.model.optimizer_params.classification.euclidean.lr, 
+            lr=lr, 
             weight_decay=self.cfg.optimizer.weight_decay
         )
         

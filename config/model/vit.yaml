@@ -4,9 +4,9 @@ encoder:
   params:
     encoder_version:  "vit_small_patch16_224.augreg_in21k"
     emb_dim: 512
-    freeze: True
-    clip_radius: 2.3
+    freeze: False
     pretrained: False
+    clip_radius: 2.3
     space: ${space.name}
     encoder_variant: vit
 
@@ -15,12 +15,15 @@ optimizer_params:
       euclidean: 
         lr_lp: 1e-3
         lr_ft: 3e-5
+        lr: 1e-4
       spherical:
         lr_lp: 1e-3
         lr_ft: 3e-5
+        lr: 1e-4
       hyperbolic:
         lr_lp: 1e-3
         lr_ft: 3e-5
+        lr: 1e-4
     
 
 # optimizer_params:

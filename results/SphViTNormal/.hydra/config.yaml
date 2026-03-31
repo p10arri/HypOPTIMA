@@ -1,0 +1,79 @@
+space:
+  name: spherical
+  curvature: 0.0
+  thau: 0.1
+  training_mode: contrastive
+model:
+  name: vit
+  encoder:
+    params:
+      encoder_version: vit_small_patch16_224.augreg_in21k
+      emb_dim: 512
+      freeze: false
+      pretrained: false
+      clip_radius: 2.3
+      space: ${space.name}
+      encoder_variant: vit
+  optimizer_params:
+    contrastive:
+      euclidean:
+        lr_lp: 0.001
+        lr_ft: 3.0e-05
+        lr: 0.0001
+      spherical:
+        lr_lp: 0.001
+        lr_ft: 3.0e-05
+        lr: 0.0001
+      hyperbolic:
+        lr_lp: 0.001
+        lr_ft: 3.0e-05
+        lr: 0.0001
+augmentations:
+  name: normal
+  _transform_class_: NormalTrainTrasform
+  transform_size: ${hydra:data.image_size}
+optimizer:
+  name: adam
+  weight_decay: 0.0001
+  warmup_epochs: 15
+  simsiam:
+    warmup_lr: 10
+experiment: SphViTNormal
+simsiam: false
+training_mode: ${oc.select:simsiam_mode, ${space.training_mode}}
+seed: 42
+image_size:
+- 224
+- 224
+grad_clip: 1.0
+epochs:
+  linear_probing: 200
+  finetuning: 200
+  total: 300
+eval_frequency: 2
+early_stopping_patience: 30
+save_checkpoint_enabled: true
+resume_from: null
+data:
+  dataset: nineclasses
+  image_size: 224
+  batch_size: 256
+  num_workers: 4
+  pin_memory: true
+  num_classes: 9
+  sampling:
+    m_per_class: 8
+device: cuda
+results_path: results/
+model_path: ${hydra:run.dir}/models
+logs_path: ${hydra:run.dir}/logs
+plots_path: ${hydra:run.dir}/plots
+transform_plots_path: ${plots_path}/transform_plots
+representations_path: ${hydra:run.dir}/representations
+wandb:
+  project: HypOPTIMA
+  entity: pdarri97-johannes-kepler-universit-t-linz
+  run_name: ${experiment}
+  mode: online
+  notes: ${hydra:job.override_dirname}
+  resume: allow

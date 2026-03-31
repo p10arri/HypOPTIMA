@@ -11,7 +11,6 @@ from sklearn.decomposition import PCA
 
 import seaborn as sns
 import pandas as pd
-from sklearn.metrics import confusion_matrix
 
 import umap
 

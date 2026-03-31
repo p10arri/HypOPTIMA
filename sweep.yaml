@@ -1,5 +1,5 @@
 program: hyperparameter_optimization.py
-method: grid      # Options: grid, random, bayes
+method: bayes      # Options: grid, random, bayes
 metric:
   name: eval/accuracy
   goal: maximize
@@ -13,16 +13,17 @@ command:
 
 parameters:
   experiment:
-    value: "BaselineGridSearch"
+    value: "SphericalViTGridSearch"
   augmentations:
     values: ["oct_classifier", "normal", "heavy"]
 
-  model.encoder.params.encoder_version:
-    values: ["vit_small_patch16_224.augreg_in21k", "vit_small_patch16_224.dino"]
-
-  model.optimizer_params.classification.euclidean.lr:
+  model.optimizer_params.contrastive.spherical.lr:
     values: [1e-2, 1e-3, 1e-4]
   optimizer.weight_decay:
-    values: [0, 1e-4, 1e-2]
+    values: [1e-4, 1e-2]
+  space.thau:
+    values: [0.05, 0.1, 0.15, 0.5]
+  model.encoder.params.emb_dim:
+    values: [64, 128, 256]
 
   

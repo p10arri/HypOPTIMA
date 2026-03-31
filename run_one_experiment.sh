@@ -4,16 +4,17 @@
 # Format: python main.py experiment=NAME parameter=VALUE
 
 
-EXP_NAME="BaselineViTNormal_v1"
+EXP_NAME="SphViTNormal"
 echo "🚀 Starting Experiment $EXP_NAME"
 
 python main.py experiment=$EXP_NAME \
-    model=baseline \
+    model=vit \
     model.encoder.params.encoder_version="vit_small_patch16_224.augreg_in21k" \
     model.encoder.params.encoder_variant="vit" \
-    space=euclidean \
+    space=spherical \
     augmentations=normal\
-
+    model.optimizer_params.contrastive.spherical.lr=1e-4 \
+    optimizer.weight_decay=1e-4 \
 
 echo "✅ Experiment completed!"
 
@@ -27,6 +28,8 @@ python evaluate.py --experiment=$EXP_NAME
 #     model.encoder.params.encoder_variant="vit" \
 #     space=euclidean \
 #     augmentations=normal\
+#     model.optimizer_params.classification.euclidean.lr=1e-4 \
+#     optimizer.weight_decay=1e-4 \
 
 # Spherical
 # python main.py experiment=SphViTNormal_v3_BatchNorm1d \

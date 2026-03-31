@@ -27,19 +27,42 @@ def main(cfg: DictConfig):
     # Get encoder setup parameter package
     model_version = cfg.model.encoder.params.encoder_version
 
-    if "dino" in model_version:
-        variant = "dino"
-    else:
-        variant = "vit"
-    # Override the Hydra cfg object with the paired value
-    cfg.model.encoder.params.encoder_variant = variant
+    space = Space(cfg.space.name)
+    model_variant = ModelVariant(cfg.model.name)
+    model_version = cfg.model.encoder.params.encoder_version
+    variant = "dino" if "dino" in model_version else "vit"
 
+    # Override the Hydra cfg object with the paired value
+    with open_dict(cfg):
+        cfg.model.encoder.params.encoder_variant = variant
+
+    # Get training mode
+    if cfg.get("simsiam", False):
+        mode_str = "simsiam"
+    elif space in [Space.SPHERICAL, Space.HYPERBOLIC]:
+        mode_str = "contrastive"
+    else:
+        mode_str = "classification"
+
+    training_mode = TrainingMode(mode_str)
+
+    # Get lr
+    try:
+        mode_key = training_mode.name.lower() 
+        space_key = space.value 
+        lr = cfg.model.optimizer_params[mode_key][space_key]['lr']
+    except Exception:
+        available_params = OmegaConf.to_container(cfg.model.optimizer_params)
+        raise KeyError(f"Could not find LR for mode='{mode_key}' and space='{space_key}'")    
+        
+    
     # Unique Experiment Identifier
-    lr = cfg.model.optimizer_params.classification.euclidean.lr # rewrite to be dynamic
     weight_decay = cfg.optimizer.weight_decay
+    thau = cfg.space.thau
+    emb_dim = cfg.model.encoder.params.emb_dim
     experiment_basename = cfg.experiment
     aug_val = cfg.augmentations if isinstance(cfg.augmentations, str) else cfg.augmentations.name
-    unique_name = f"{experiment_basename}-{variant}-{aug_val}_LR-{lr}_WD-{weight_decay}_{run.id}"
+    unique_name = f"{experiment_basename}-{variant}-EmbdDIM{emb_dim}-{aug_val}_LR-{lr}_WD-{weight_decay}-Thau-{thau}_{run.id}"
 
     wandb.run.name = unique_name
 
@@ -97,7 +120,7 @@ def main(cfg: DictConfig):
 
     # Perform the training
     logger.info("Standard Classification")
-    trainer.simple_fit()
+    trainer.simple_fit(lr=lr)
     
     wandb.finish()
 

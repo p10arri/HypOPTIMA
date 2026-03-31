@@ -70,6 +70,7 @@ def main(cfg: DictConfig):
 
         lr_lp = cfg.model.optimizer_params[mode_key][space_key]['lr_lp']
         lr_ft = cfg.model.optimizer_params[mode_key][space_key]['lr_ft']
+        lr = cfg.model.optimizer_params[mode_key][space_key]['lr']
     except Exception:
         available_params = OmegaConf.to_container(cfg.model.optimizer_params)
         raise KeyError(f"Could not find LR for mode='{mode_key}' and space='{space_key}'")
@@ -83,11 +84,12 @@ def main(cfg: DictConfig):
         eval_loader=val_loader
     )
 
+    # Linear Probing (frozen pretrained backbone) + Finetuning (whole model unfrozen)
     # trainer.fit(lr_lp, lr_ft)
 
     # Perform the training
     logger.info("Standard Classification")
-    trainer.simple_fit()
+    trainer.simple_fit(lr=lr)
 
 if __name__ == "__main__":
     main()

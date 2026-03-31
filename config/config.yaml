@@ -1,6 +1,6 @@
 defaults:
-  - space: euclidean                    # options: euclidean, spherical, hyperbolic
-  - model: baseline                     # options: vit, dino, baseline
+  - space: spherical                    # options: euclidean, spherical, hyperbolic
+  - model: vit                          # options: vit, dino, baseline
   - augmentations: oct_classifier       # options: oct_classifier, normal, heavy
   - optimizer: adam
   - _self_
