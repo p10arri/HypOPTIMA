@@ -15,15 +15,9 @@ OPTIMA/processed/nineclasses/test/
 OPTIMA/processed/nineclasses/val/
 OPTIMA/processed/nineclasses/train/
 
-OPTIMA/processed/nineclasses3D_TEST/
-
-OPTIMA/processed/nineclasses3D/test/
-OPTIMA/processed/nineclasses3D/val/
-OPTIMA/processed/nineclasses3D/train/
-
-OPTIMA/processed/nineclasses3D_full/test/
-OPTIMA/processed/nineclasses3D_full/val/
-OPTIMA/processed/nineclasses3D_full/train/
+OPTIMA/processed/nineclasses_TEST/test/
+OPTIMA/processed/nineclasses_TEST/val/
+OPTIMA/processed/nineclasses_TEST/train/
 
 wandb/
 
@@ -35,16 +29,11 @@ wandb/
 
 # Ignore all experiments results
 results/**/*
-results_final/**/*
 
 # Allow test results
 !results/plots/
 !results/evaluation_summary.csv
 !results/evaluation_summary3d.csv
-
-!results_final/plots/
-!results_final/evaluation_summary.csv
-!results_final/evaluation_summary3d.csv
 
 gridsearch/results/
 multirun/

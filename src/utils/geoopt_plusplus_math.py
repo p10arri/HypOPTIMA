@@ -2186,3 +2186,69 @@ def _dist2plane_matmul(
     )
 
     return 2 * distance * z_norm
+
+
+
+## Hyperbolic Covariance integration
+# Code based in paper: Hyperbolic Covariance and its Applications in Independence Test
+
+def _as_k(x: torch.Tensor, k: float | torch.Tensor) -> torch.Tensor:
+    if isinstance(k, torch.Tensor):
+        return k.to(dtype=x.dtype, device=x.device)
+    return torch.tensor(k, dtype=x.dtype, device=x.device)
+
+def double_center(M: torch.Tensor):
+    """Double-center a square matrix."""
+    return M - M.mean(dim=0, keepdim=True) - M.mean(dim=1, keepdim=True) + M.mean()
+
+def hyperbolic_covariance(X: torch.Tensor, Y: torch.Tensor, k: float | torch.Tensor = -1.0):
+    """
+    Hyperbolic covariance for paired samples in the Poincaré ball.
+
+    Parameters
+    ----------
+    X, Y : (n, d) torch.Tensor
+        Sample points in the Poincaré ball.
+    k : float or torch.Tensor
+        Curvature. For the standard Poincaré ball, use k = 1.0.
+
+    Returns
+    -------
+    hcov : torch.Tensor
+        Nonnegative covariance statistic.
+    hcov2 : torch.Tensor
+        Raw statistic before sqrt/clamp.
+    """
+    if X.ndim != 2 or Y.ndim != 2:
+        raise ValueError("X and Y must be 2D tensors of shape (n_samples, dim).")
+    if X.shape[0] != Y.shape[0]:
+        raise ValueError("X and Y must have the same number of samples.")
+
+    # Ensure k is tensor and points are in manifold
+    k = _as_k(X, k)
+    X = project(X, k=k)
+    Y = project(Y, k=k)
+
+    # Geodesic Distance Matrices
+    Dx = _dist_matmul(X, X.transpose(-2,-1),k)
+    Dy = _dist_matmul(Y, Y.transpose(-2,-1),k)
+
+    # Distance to the origin
+    dx0 = _dist0(X, k=k, keepdim=True)
+    dy0 = _dist0(Y, k=k, keepdim=True)
+
+    # Hyperbolic Kernels
+    # S(x, x') = 0.5 * (dist(o, x) + dist(o, x') - dist(x, x'))
+    Sx = 0.5 * (dx0 + dx.transpose(-2,-1) - Dx)
+    Ry = 0.5 * (dy0 + dy.transpose(-2,-1) - Dy)
+
+    # Double centering
+    Ax = double_center(Sx)
+    Ay = double_center(Ry)
+
+    # Empirical statistic
+    hcov2 = (Ax * Ay).mean()
+    hcov2 = torch.clamp(hcov2, min=0.0)
+    hcov = torch.sqrt(hcov2)
+
+    return hcov, hcov2

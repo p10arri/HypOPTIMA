@@ -11,10 +11,15 @@ import pandas as pd
 from sklearn.metrics import confusion_matrix
 import umap
 
+from pytorch_grad_cam import GradCAM
+from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
+from pytorch_grad_cam.utils.image import show_cam_on_image
+
 from geoopt.manifolds import PoincareBall
 from src.utils.enums import Space, NineClassesLabel
 
 import warnings
+
 # random seed fixed for UMAP reproducibility
 warnings.filterwarnings("ignore", message="n_jobs value 1 overridden to 1 by setting random_state")
 
@@ -178,7 +183,7 @@ class Visualizer:
     def _finalize_plot(self, ax, path, title):
         subtitle = {Space.HYPERBOLIC: "Poincare Disk", Space.SPHERICAL: "Spherical", 
                     Space.EUCLIDEAN: "Euclidean"}.get(self.space, "")
-        ax.set_title(f"{title}\n[{self.experiment}] Space: {subtitle}", fontsize=14, fontweight='bold')
+        ax.set_title(f"{title}\n{self.experiment}: {subtitle}", fontsize=14, fontweight='bold')
         
         if self.space == Space.EUCLIDEAN:
             ax.grid(True, linestyle='--', alpha=0.6)
@@ -221,7 +226,7 @@ class Visualizer:
             return
 
         df = pd.DataFrame(data_list).sort_values("Class_ID")
-        plt.figure(figsize=(12, 6))
+        plt.figure(figsize=(18, 6))
         sns.set_style("whitegrid")
         
         # Histogram
@@ -234,7 +239,7 @@ class Visualizer:
         plt.title(f"{title}", fontsize=18, fontweight="bold")
         plt.ylabel("ROC AUC Score")
         plt.xlabel("Class")
-        plt.ylim(0.0, 1.1)
+        plt.ylim(0.5, 1.1)
         plt.xticks(rotation=25)
         plt.subplots_adjust(top=0.9)
 
@@ -244,4 +249,115 @@ class Visualizer:
         plt.savefig(path, bbox_inches="tight", dpi=300)
         plt.close()
     
-    
+
+# ---- GRADCAM----
+# WRAPPER: GradCAM needs a Tensor output, not a dict.
+        # We wrap the model to return the logits from the dict.
+class ModelWrapper(torch.nn.Module):
+    def __init__(self, original_model):
+        super().__init__()
+        self.model = original_model
+    def forward(self, x):
+        out = self.model(x)
+        return out["logits"] 
+
+class GradCAMVisualizer:
+    def __init__(self, model, target_layers=None):
+        self.model = ModelWrapper(model)
+        self.model.eval()
+        
+        # Default target for ViT (timm/torchvision style): the last block's norm
+        if target_layers is None:
+            # Adjust this path based on your specific ViT architecture
+            self.target_layers = [self.model.model.backbone.backbone.blocks[-1].norm1] # Wrapper -> GeometricModel -> Transformer Wrapper -> timm ViT -> blocks
+        else:
+            self.target_layers = target_layers
+
+    @staticmethod
+    def reshape_transform(tensor, height=14, width=14):
+        result = tensor[:, 1 :  , :].reshape(tensor.size(0),
+            height, width, tensor.size(2))
+        result = result.transpose(2, 3).transpose(1, 2)
+        return result
+
+    def get_cam_image(self, input_tensor, rgb_img, target_category):
+        """
+        Generates the Grad-CAM overlay and returns it as an RGB numpy array.
+        Used for grid comparisons.
+        """
+        targets = [ClassifierOutputTarget(target_category)]
+        with GradCAM(model=self.model, 
+                     target_layers=self.target_layers, 
+                     reshape_transform=self.reshape_transform) as cam:
+            
+            grayscale_cam = cam(input_tensor=input_tensor, targets=targets)[0, :]
+            visualization = show_cam_on_image(rgb_img, grayscale_cam, use_rgb=True)
+            return visualization
+
+    def visualize_batch(self, dataloader, save_dir, device, experiment_name=None, num_samples=5, label_enum=None):
+        save_dir = Path(save_dir)
+        save_dir.mkdir(parents=True, exist_ok=True)
+        
+        count = 0
+        inv_normalize = lambda x: x * np.array([0.229, 0.224, 0.225]) + np.array([0.485, 0.456, 0.406])
+
+        for batch in dataloader:
+            if count >= num_samples: break
+            
+            if isinstance(batch, (list, tuple)):
+                images, labels = batch[0], batch[1]
+            else:
+                images = batch["img"]
+                labels = batch["label"]
+
+            if isinstance(images, list): images = images[0]
+               
+            images = images.to(device)
+            labels = labels.to(device)
+            
+            with torch.no_grad():
+                logits = self.model(images)
+                preds = torch.argmax(logits, dim=1)
+
+            for i in range(images.size(0)):
+                if count >= num_samples: break
+
+                input_tensor = images[i].unsqueeze(0)
+                true_idx = labels[i].item()
+                pred_idx = preds[i].item()
+                is_correct = (true_idx == pred_idx)
+
+                rgb_img = images[i].cpu().numpy().transpose(1, 2, 0)
+                rgb_img = np.clip(inv_normalize(rgb_img), 0, 1)
+
+                true_name = label_enum(true_idx).name if label_enum else true_idx
+                pred_name = label_enum(pred_idx).name if label_enum else pred_idx
+                status = "Correct" if is_correct else f"WRONG_Pred_{pred_name}"
+                save_path = save_dir / f"sample_{count}_{true_name}_{status}.png"
+
+                self.generate_cam(
+                    input_tensor=input_tensor,
+                    rgb_img=rgb_img,
+                    save_path=str(save_path),
+                    target_category=true_idx,
+                    is_correct=is_correct,
+                    pred_label=pred_name,
+                    experiment_name=experiment_name
+                )
+                count += 1
+
+    def generate_cam(self, input_tensor, rgb_img, save_path, target_category, is_correct=True, pred_label=None, experiment_name=None):
+        visualization = self.get_cam_image(input_tensor, rgb_img, target_category)
+
+        plt.figure(figsize=(8, 8))
+        plt.imshow(visualization)
+        plt.axis('off')
+        
+        color = 'green' if is_correct else 'red'
+        target_category_name = NineClassesLabel.to_name(target_category)[0]
+
+        title_text = f"{experiment_name if experiment_name else ''}\nTarget class: {target_category_name}\nStatus: {'Correct' if is_correct else f'Failed (Pred: {pred_label})'}"
+        
+        plt.title(title_text, fontsize=12, color=color, pad=10)
+        plt.savefig(save_path, bbox_inches='tight', pad_inches=0.1)
+        plt.close()

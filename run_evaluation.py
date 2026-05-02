@@ -6,12 +6,13 @@ from loguru import logger
 from omegaconf import OmegaConf
 import pandas as pd
 import numpy as np
+import matplotlib.pyplot as plt
 
 from src.data.dataset_builder import NineClassesDatasetLoader, NineClasses3DDatasetLoader  
 from src.data.augmentations import get_augmentations
 from src.model.builder import build_model, build_model3d
 from src.evaluator import Evaluator
-from src.visualizer import Visualizer
+from src.visualizer import Visualizer, GradCAMVisualizer
 from src.utils.enums import Space, TrainingMode, NineClassesLabel
 
 # ==========================================
@@ -21,13 +22,11 @@ from src.utils.enums import Space, TrainingMode, NineClassesLabel
 # Values: Path to the specific .pt file
 # Baseline experiment are treated differently to others
 EXPERIMENTS_TO_EVAL = {
-    "SupervisedE2E_Normal": "results_final/SupervisedE2E_Normal/end-to-end/end-to-end/models/best_model.pt",
-    "SupervisedE2E_OCTNormal": "results_final/SupervisedE2E_OCTNormal/end-to-end/end-to-end/models/best_model.pt",
-    "EucViT": "results_final/EucViT_OCTHeavy_DotProduct/EucViT_OCTHeavy_DotProduct_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
-    "SphViT": "results_final/SphViT_OCTHeavy/SphViT_OCTHeavy_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
-    "HypViT": "results_final/HypViT_OCTHeavy/HypViT_OCTHeavy_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
-    "HypViT_RiemanAdam": "results_final/HypViT_OCTHeavy/HypViT_OCTHeavy_LINEVAL_normal_LR1e-3_Riemannian/linear_eval/linear_eval/models/best_model.pt",
-    "SupervisedE2E_3D": "results_final/SupervisedE2E_Normal3D/end-to-end/end-to-end/models/best_model.pt",
+    "SupervisedE2E": "results/SupervisedE2E_Normal/end-to-end/end-to-end/models/best_model.pt",
+    "EucViT": "results/EucViT_OCTHeavy_DotProduct/EucViT_OCTHeavy_DotProduct_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
+    "SphViT": "results/SphViT_OCTHeavy/SphViT_OCTHeavy_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
+    "HypViT": "results/HypViT_OCTHeavy/HypViT_OCTHeavy_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
+    "HypViT_RiemanAdam": "results/HypViT_OCTHeavy/HypViT_OCTHeavy_LINEVAL_normal_LR1e-3_Riemannian/linear_eval/linear_eval/models/best_model.pt",
  }
 # ==========================================
 
@@ -35,7 +34,7 @@ def register_custom_resolvers():
     if not OmegaConf.has_resolver("hydra"):
         OmegaConf.register_new_resolver("hydra", lambda x: f"hydra_placeholder_{x}")
 
-def run_evaluation(display_name: str, model_path: Path, summary_csv_path: str = "results_final/evaluation_summary.csv"):
+def run_evaluation(display_name: str, model_path: Path, summary_csv_path: str = "results/evaluation_summary.csv"):
     register_custom_resolvers()
     model_path = Path(model_path)
     
@@ -82,8 +81,7 @@ def run_evaluation(display_name: str, model_path: Path, summary_csv_path: str = 
     device = cfg.device
     space = Space(cfg.space.name)
     training_mode = TrainingMode(cfg.training_mode)
-    
-    
+        
     # Dataloader Setup
     _, test_aug = get_augmentations(cfg)
     loader = NineClassesDatasetLoader(
@@ -91,8 +89,9 @@ def run_evaluation(display_name: str, model_path: Path, summary_csv_path: str = 
         num_workers=cfg.data.num_workers,
         pin_memory=cfg.data.pin_memory,
         test_transform=test_aug,
+        train_transform=test_aug, # Same augmentations for Train projections
     )
-    _, _, test_loader = loader.build_dataloaders()
+    train_loader, _, test_loader = loader.build_dataloaders()
 
     # Model Setup
     num_classes = NineClassesLabel.num_classes()
@@ -100,6 +99,7 @@ def run_evaluation(display_name: str, model_path: Path, summary_csv_path: str = 
     checkpoint = torch.load(model_path, map_location=device)
     model.load_state_dict(checkpoint['model_state_dict'])
     model.to(device)
+    model.eval()
 
     # EVALUATE IN SUPERVISED MODE NOT SUPERVISED3D
     if training_mode == TrainingMode.SUPERVISED3D:
@@ -123,10 +123,11 @@ def run_evaluation(display_name: str, model_path: Path, summary_csv_path: str = 
 
     with torch.no_grad():
         results = evaluator.evaluate_full_diagnostics(model, test_loader, training_mode=training_mode)
+        results_train = evaluator.evaluate_full_diagnostics(model, train_loader, training_mode=training_mode)
     
     
     # Baseline
-    results_root = Path("results_final")
+    results_root = Path("results")
     supervised_dir = results_root / "supervised_cm"
     is_supervised = ("supervised" in display_name.lower())
     if is_supervised:
@@ -145,7 +146,7 @@ def run_evaluation(display_name: str, model_path: Path, summary_csv_path: str = 
     save_results_to_csv(results, metadata, summary_csv_path)
 
     # Visualization
-    viz_dir = Path("results_final/plots") / display_name
+    viz_dir = Path("results/plots") / display_name
     viz_dir.mkdir(parents=True, exist_ok=True)
     
     raw_embs = results["raw"]["logits"]
@@ -163,6 +164,7 @@ def run_evaluation(display_name: str, model_path: Path, summary_csv_path: str = 
         labels_np, 
         path=str(viz_dir / "embedding_projection_amd_grouped.png")
     )
+
     visualizer.plot_confusion_matrix(
         cm_norm=results["confusion_matrix"],
         class_names=[c.name for c in NineClassesLabel],
@@ -172,7 +174,40 @@ def run_evaluation(display_name: str, model_path: Path, summary_csv_path: str = 
         {display_name: results}, 
         path=str(viz_dir / "roc_auc_per_class.png")
     )
+    
+    # Visualize train embeddings
+    raw_embs_train = results_train["raw"]["logits"]
+    raw_labels_train = results_train["raw"]["labels"]
+    embs_np_train = raw_embs_train.cpu().numpy() if isinstance(raw_embs_train, torch.Tensor) else raw_embs_train
+    labels_np_train = raw_labels_train.cpu().numpy() if isinstance(raw_labels_train, torch.Tensor) else raw_labels_train
+    visualizer.plot_embeddings(
+        embs_np_train,
+        labels_np_train, 
+        path=str(viz_dir / "embedding_projection_train.png"),
+        title = "Embedding Projection on Training Dataset"
+    )
+    visualizer.plot_embeddings_amd_grouped(
+        embs_np_train,
+        labels_np_train, 
+        path=str(viz_dir / "embedding_projection_amd_grouped_train.png"),
+        title = "AMD Grouped Projection on Training Dataset"
+    )
 
+    # GradCAMVisualizer individually
+    # logger.info(f"[{display_name}] Generating Grad-CAM Interpretability plots...")
+    # cam_dir = Path("results/plots") / display_name / "grad_cam"
+    # cam_dir.mkdir(parents=True, exist_ok=True)
+
+    # cam_viz = GradCAMVisualizer(model)
+    # cam_viz.visualize_batch(
+    #     dataloader=test_loader,
+    #     save_dir=Path("results/plots") / display_name / "grad_cam",
+    #     device=device,
+    #     num_samples=10,
+    #     label_enum=NineClassesLabel,
+    #     experiment_name=display_name
+    # )
+    
     logger.success(f"Completed evaluation for {display_name}")
     return results
 
@@ -185,13 +220,23 @@ def save_results_to_csv(results: dict, metadata: dict, output_path: str):
 
     row["mean_roc_auc"] = results.get("mean_roc_auc", 0.0)
     row["mean_accuracy"] = results.get("mean_accuracy", 0.0)
+    row["f1_macro"] = results.get("mean_f1_macro", 0.0)
+    row["f1_weighted"] = results.get("mean_f1_weighted", 0.0)
 
-    for i, acc in enumerate(results.get("accuracy_per_class", [])):
-        row[f"class_{i}_accuracy"] = acc
-    
     for key, value in results.items():
-        if key.startswith("roc_auc_class_"):
-            row[key] = value
+        # Catch Mann-Whitney: "eval/stat_p_class_0"
+        # Catch Recalls: "head_recall@1", "body_recall@1"
+        # Catch ROC: "roc_auc_class_0"
+        if any(substring in key for substring in ["recall@", "stat_p", "roc_auc_class_"]):
+            if isinstance(value, (int, float, np.number)):
+                # Clean prefix
+                clean_key = key.replace("eval/", "").replace("head_", "H_").replace("body_", "B_")
+                row[clean_key] = value
+    
+    if "accuracy_per_class" in results:
+        for i, acc in enumerate(results["accuracy_per_class"]):
+            row[f"class_{i}_accuracy"] = acc
+    
 
     if os.path.exists(output_path):
         df = pd.read_csv(output_path)
@@ -206,6 +251,111 @@ def save_results_to_csv(results: dict, metadata: dict, output_path: str):
     df.to_csv(output_path, index=False)
 
 
+def compare_gradcam_grid(experiments_dict, num_samples=5, device="cuda"):
+    """
+    Generate a single grid image comparing Grad-CAM outputs across all models.
+    Col 0: Original Image | Col 1...N: Experiment Grad-CAMs
+    """
+    logger.info(f"{'='*10} Generating Side-by-Side Grad-CAM Grid {'='*10}")
+
+    # Setup Data using the first experiment's config
+    first_exp_name = list(experiments_dict.keys())[0]
+    model_path = Path(experiments_dict[first_exp_name])
+    cfg = OmegaConf.load(model_path.parent.parent.parent / ".hydra" / "config.yaml")
+    
+    _, test_aug = get_augmentations(cfg)
+    loader = NineClassesDatasetLoader(batch_size=num_samples, num_workers=0, test_transform=test_aug)
+    _, _, test_loader = loader.build_dataloaders()
+
+    # Get one shared batch
+    batch = next(iter(test_loader))
+    if isinstance(batch, (list, tuple)):
+        images, labels = batch[0], batch[1]
+    else:
+        images, labels = batch["img"], batch["label"]
+    
+    images = images[:num_samples].to(device)
+    labels = labels[:num_samples]
+
+    # Collect CAMs from all models
+    all_cams = {} # {exp_name: [list of overlays]}
+    predictions = {} # {exp_name: [list of pred_names]}
+    inv_normalize = lambda x: x * np.array([0.229, 0.224, 0.225]) + np.array([0.485, 0.456, 0.406])
+
+    for display_name, model_pt in experiments_dict.items():
+        logger.info(f"Extracting CAMs for: {display_name}")
+        
+        # Load config
+        model_path = Path(model_pt)
+        cfg = OmegaConf.load(model_path.parent.parent.parent / ".hydra" / "config.yaml")
+        register_custom_resolvers()
+        OmegaConf.resolve(cfg)
+
+        # Load model instance
+        model = build_model(cfg, NineClassesLabel.num_classes())
+        ckpt = torch.load(model_pt, map_location=device)
+        model.load_state_dict(ckpt['model_state_dict'])
+        model.to(device).eval()
+
+        cam_viz = GradCAMVisualizer(model)
+        exp_cams = []
+        exp_preds = []
+
+        for i in range(num_samples):
+            img_tensor = images[i].unsqueeze(0)
+            
+            # Get Prediction
+            with torch.no_grad():
+                logits = cam_viz.model(img_tensor)
+                pred_idx = torch.argmax(logits, dim=1).item()
+                exp_preds.append(NineClassesLabel(pred_idx).name)
+
+            # Get CAM Overlay
+            rgb_img = images[i].cpu().numpy().transpose(1, 2, 0)
+            rgb_img = np.clip(inv_normalize(rgb_img), 0, 1)
+            
+            overlay = cam_viz.get_cam_image(img_tensor, rgb_img, target_category=labels[i].item())
+            exp_cams.append(overlay)
+        
+        all_cams[display_name] = exp_cams
+        predictions[display_name] = exp_preds
+        
+        # Clean up VRAM
+        del model
+        torch.cuda.empty_cache()
+
+    # Create the grid
+    num_exps = len(experiments_dict)
+    fig, axes = plt.subplots(num_samples, num_exps + 1, figsize=(4 * (num_exps + 1), 4 * num_samples))
+    
+    for i in range(num_samples):
+        # Row i, Col 0: Original Image
+        orig_rgb = images[i].cpu().numpy().transpose(1, 2, 0)
+        orig_rgb = np.clip(inv_normalize(orig_rgb), 0, 1)
+        
+        ax_orig = axes[i, 0] if num_samples > 1 else axes[0]
+        ax_orig.imshow(orig_rgb)
+        ax_orig.set_title(f"GT: {NineClassesLabel(labels[i].item()).name}", fontsize=10, fontweight='bold')
+        ax_orig.axis('off')
+
+        # Row i, Col 1...N: Model CAMs
+        for col, exp_name in enumerate(all_cams.keys(), start=1):
+            ax = axes[i, col] if num_samples > 1 else axes[col]
+            ax.imshow(all_cams[exp_name][i])
+            
+            pred_name = predictions[exp_name][i]
+            is_correct = pred_name == NineClassesLabel(labels[i].item()).name
+            title_color = "green" if is_correct else "red"
+            
+            ax.set_title(f"{exp_name}\nPred: {pred_name}", color=title_color, fontsize=9)
+            ax.axis('off')
+
+    plt.tight_layout()
+    grid_path = Path("results/plots/gradcam_comparison_grid.png")
+    grid_path.parent.mkdir(parents=True, exist_ok=True)
+    plt.savefig(grid_path, bbox_inches='tight', dpi=150)
+    plt.close()
+    logger.success(f"Grad-CAM Comparison Grid saved to: {grid_path}")
 
 ### ------- 3d test -----------
 def run_evaluation3d(display_name: str, model_path: Path, summary_csv_path: str = "results/evaluation_summary.csv"):
@@ -299,7 +449,7 @@ def run_evaluation3d(display_name: str, model_path: Path, summary_csv_path: str 
     save_results_to_csv(results, metadata, summary_csv_path)
 
     # Visualization
-    viz_dir = Path("results_final/plots") / display_name
+    viz_dir = Path("results/plots") / display_name
     viz_dir.mkdir(parents=True, exist_ok=True)
 
     raw_embs = results["raw"]["logits"]
@@ -331,51 +481,58 @@ def run_evaluation3d(display_name: str, model_path: Path, summary_csv_path: str 
     return results
 
 if __name__ == "__main__":
-    # csv_summary_path = "results_final/evaluation_summary.csv"
-    # all_exp_results = {}
+    run_2Ddataset = True # If False evaluate in 3D dataset
+    if run_2Ddataset:
+        csv_summary_path = "results/evaluation_summary.csv"
+        all_exp_results = {}
 
-    # for display_name, model_path in EXPERIMENTS_TO_EVAL.items():
-    #     logger.info(f"{'='*20} Starting: {display_name} {'='*20}")
-    #     try:
-    #         res = run_evaluation(display_name, Path(model_path), csv_summary_path)
-    #         if res:
-    #             all_exp_results[display_name] = res
-    #     except Exception as e:
-    #         logger.exception(f"Failed {display_name}: {e}")
+        for display_name, model_path in EXPERIMENTS_TO_EVAL.items():
+            logger.info(f"{'='*20} Starting: {display_name} {'='*20}")
+            try:
+                res = run_evaluation(display_name, Path(model_path), csv_summary_path)
+                if res:
+                    all_exp_results[display_name] = res
+            except Exception as e:
+                logger.exception(f"Failed {display_name}: {e}")
 
-    # # Multi experiment comparison
-    # if len(all_exp_results) > 1:
-    #     logger.info("Generating multi-experiment comparison plot...")
-    #     comp_viz = Visualizer(space=Space.EUCLIDEAN, experiment="Comparison")
-    #     comp_viz.plot_roc_auc(
-    #         all_exp_results, 
-    #         path="results_final/plots/roc_auc_comparison.png",
-    #         title="Global Per-Class ROC AUC Comparison"
-    #     )
+        # Multi experiment comparison
+        if len(all_exp_results) > 1:
+            try:
+                logger.info("Generating multi-experiment comparison plot...")
+                comp_viz = Visualizer(space=Space.EUCLIDEAN, experiment="Comparison")
+                comp_viz.plot_roc_auc(
+                    all_exp_results, 
+                    path="results/plots/roc_auc_comparison.png",
+                    title="Global Per-Class ROC AUC Comparison"
+                )
+                compare_gradcam_grid(EXPERIMENTS_TO_EVAL, num_samples=10)
+            except Exception as e:
+                logger.error(f"Failed side-by-side comparison: {e}")
 
-    # logger.info("Evaluation process finished.")
+        logger.info("Evaluation process finished.")
 
 
     ### ----- 3d -----------
-    csv_summary_path3d = "results_final/evaluation_summary3d.csv"
-    all_exp_results3d = {}
+    else:
+        csv_summary_path3d = "results/evaluation_summary3d.csv"
+        all_exp_results3d = {}
 
-    for display_name, model_path in EXPERIMENTS_TO_EVAL.items():
-        logger.info(f"{'='*20} Starting: {display_name} {'='*20}")
-        try:
-            res = run_evaluation3d(display_name, Path(model_path), csv_summary_path3d)
-            if res:
-                all_exp_results3d[display_name] = res
-        except Exception as e:
-            logger.exception(f"Failed {display_name}: {e}")
+        for display_name, model_path in EXPERIMENTS_TO_EVAL.items():
+            logger.info(f"{'='*20} Starting: {display_name} {'='*20}")
+            try:
+                res = run_evaluation3d(display_name, Path(model_path), csv_summary_path3d)
+                if res:
+                    all_exp_results3d[display_name] = res
+            except Exception as e:
+                logger.exception(f"Failed {display_name}: {e}")
 
-    # Multi experiment comparison
-    if len(all_exp_results3d) > 1:
-        logger.info("Generating multi-experiment comparison plot...")
-        comp_viz = Visualizer(space=Space.EUCLIDEAN, experiment="Comparison")
-        comp_viz.plot_roc_auc(
-            all_exp_results3d, 
-            path="results_final/plots/roc_auc_comparison3d.png",
-            title="Global Per-Class ROC AUC Comparison - Volumetric Data"
-        )
-    logger.info("3D Evaluation process finished.")
+        # Multi experiment comparison
+        if len(all_exp_results3d) > 1:
+            logger.info("Generating multi-experiment comparison plot...")
+            comp_viz = Visualizer(space=Space.EUCLIDEAN, experiment="Comparison")
+            comp_viz.plot_roc_auc(
+                all_exp_results3d, 
+                path="results/plots/roc_auc_comparison3d.png",
+                title="Global Per-Class ROC AUC Comparison - Volumetric Data"
+            )
+        logger.info("3D Evaluation process finished.")

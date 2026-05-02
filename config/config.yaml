@@ -52,7 +52,7 @@ stage_map:
 stage_name: ${stage_map.${training_mode}}
 
 # ------------------ Paths ----------------
-results_path: results_final/
+results_path: results/
 model_path: ${hydra:run.dir}/${stage_name}/models
 logs_path: ${hydra:run.dir}/${stage_name}/logs
 

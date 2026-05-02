@@ -323,6 +323,8 @@ class Evaluator:
             for i, auc_val in enumerate(per_class_auc):
                 metrics[f"{prefix}roc_auc_class_{i}"] = float(auc_val)
 
+            metrics[f"mean_roc_auc"] = float(np.mean(per_class_auc))
+
         except Exception as e:
             logger.error(f"Detailed ROC AUC calculation failed: {e}")
             metrics[f"{prefix}mean_roc_auc"] = 0.0
@@ -393,6 +395,10 @@ class Evaluator:
             **class_stats,
             **roc_stats,
             **statistical_tests,
+            "mean_roc_auc": roc_stats.get("mean_roc_auc"),
+            "mean_f1_macro": class_stats.get("f1_macro"),
+            "mean_f1_weighted": class_stats.get("f1_weighted"),
+            "mean_accuracy": class_stats.get("accuracy"),
             "raw": {"embs": embs, "labels": labels, "logits": logits}
         }
     

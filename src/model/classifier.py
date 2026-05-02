@@ -27,7 +27,6 @@ class EuclideanClassifier(nn.Module):
         logits = self.fc(x)
         return {
             "logits": logits,
-            "embeddings": x,
             "centroids": self.fc.weight
         }
     
@@ -48,14 +47,12 @@ class SphericalClassifier(nn.Module):
         self.fc = nn.Linear(embed_dim, num_classes, bias=False)
 
     def forward(self, x: torch.Tensor):
-        embeddings = F.normalize(x, p=2, dim=-1, eps=self.eps)
         centroids = F.normalize(self.fc.weight, p=2, dim=-1, eps=self.eps)
 
-        logits = F.linear(embeddings, centroids)
+        logits = F.linear(x, centroids)
 
         return {
             "logits": logits,
-            "embeddings": embeddings,
             "centroids": centroids
         }
 class HyperbolicClassifier(nn.Module):
@@ -86,7 +83,6 @@ class HyperbolicClassifier(nn.Module):
 
         return {
             "logits": logits,
-            "embeddings": x,
             "centroids": centroids
         }
 

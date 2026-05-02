@@ -15,7 +15,7 @@ from torch.utils.data import Dataset, DataLoader, Subset
 from torchvision import transforms
 from torchvision.transforms import InterpolationMode
 from copy import deepcopy
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import StratifiedKFold, train_test_split
 
 from src.utils.enums import DatasetSplit, NineClassesLabel
 
@@ -122,21 +122,37 @@ class NineClassesDatasetSaver(DatasetSaver):
         missing_mask = ~df["sample_path"].apply(os.path.exists)
         df_valid = df.loc[~missing_mask].reset_index(drop=True)
 
-        sgkf = StratifiedKFold(n_splits=4, shuffle=True, random_state=random_state)
-        train_idx, val_idx = next(sgkf.split(df_valid, y=df_valid["label_int"]))
-        
-        train_df = df_valid.iloc[train_idx].reset_index(drop=True)
-        val_df = df_valid.iloc[val_idx].reset_index(drop=True)
+        # Split train_val 70% and test 30%
+        trainval_df, test_df = train_test_split(df_valid, test_size=0.30, stratify=df_valid["label_int"], random_state=random_state)
+        trainval_df = trainval_df.reset_index(drop=True)
+        test_df = test_df.reset_index(drop=True)
 
-        test_size = int(0.1 * len(train_df))
-        test_df = train_df.sample(test_size, random_state=random_state)
-        train_df = train_df.drop(test_df.index).reset_index(drop=True)
+        # Stratified Train Val split
+        sgkf = StratifiedKFold(n_splits=4, shuffle=True, random_state=random_state)
+        train_idx, val_idx = next(sgkf.split(trainval_df, y=trainval_df["label_int"]))
+        
+        train_df = trainval_df.iloc[train_idx].reset_index(drop=True)
+        val_df = trainval_df.iloc[val_idx].reset_index(drop=True)
         
         return train_df.reset_index(drop=True), val_df.reset_index(drop=True), test_df.reset_index(drop=True)
 
     def _get_image(self, path: str):
         dicom_file = dicom.dcmread(path)
-        image = dicom_file.pixel_array
+        #  FIX MISSING TAGS FOR NON-STANDARD DICOMS 
+        # Manually add the missing 'Samples per Pixel' tag
+        if 'SamplesPerPixel' not in dicom_file:
+            dicom_file .SamplesPerPixel = 1
+        # Some files might also miss 'PlanarConfiguration' or 'PhotometricInterpretation'
+        if 'PhotometricInterpretation' not in dicom_file :
+            dicom_file .PhotometricInterpretation = "MONOCHROME2"
+        
+        # Read file
+        try:
+            image = dicom_file.pixel_array
+        except Exception as e:
+            # Provide a more descriptive error for debugging
+            raise ValueError(f"DICOM read failed for {path}. Internal Error: {e}")
+        
         if len(image.shape) > 2:
             image = image[image.shape[0] // 2] # center of volume
         image = cv2.normalize(image, None, 0, 255, cv2.NORM_MINMAX)
@@ -337,7 +353,62 @@ class NineClassesDatasetLoader:
         self.val_dataset = torch.utils.data.Subset(self.val_dataset, val_strat_idx)
 
         return self.train_dataset, self.val_dataset
+## -------------------- BUILD 3D DATASET --------------------
+def run_test_builder(csv_path: str, max_samples_per_split: int = 5):
+    """
+    Build a small 2D dataset subset for debugging purposes.
+    """
 
+    print("Running TEST dataset builder (2D small subset)...")
+
+    saver = NineClassesDatasetSaver(csv_path=csv_path)
+    print(f"Target Dataset: {saver._get_dataset_name()}")
+
+    # Redirect output folder
+    test_base_dir = saver._get_save_path().parent / "nineclasses_TEST"
+    saver._get_save_path = lambda: test_base_dir
+
+    if saver.check_preprocessed_data_saved():
+        print(f"Dataset already exists at {test_base_dir}. Skipping build.")
+    else:
+        print(f"Target Directory: {test_base_dir}")
+
+        # Load raw splits
+        train_df, val_df, test_df = saver._load_raw_data()
+
+        # Subsample each split for debugging
+        train_small = train_df.sample(min(max_samples_per_split, len(train_df)), random_state=42)
+        val_small   = val_df.sample(min(max_samples_per_split, len(val_df)), random_state=42)
+        test_small  = test_df.sample(min(max_samples_per_split, len(test_df)), random_state=42)
+
+        # Override loader for test run
+        saver._load_raw_data = lambda: (train_small, val_small, test_small)
+
+        saver.save_dataset()
+        print("\nDataset build complete.")
+    
+    print("-" * 50)
+
+def run_full_builder(csv_path: str):
+    """
+    Build full 2D dataset.
+    """
+
+    print("Running FULL dataset builder (2D)...")
+
+    # Ensure merged CSV exists
+    if not Path(csv_path).exists():
+        print(f"CSV not found at {csv_path}. Attempting merge...")
+        merge_full_dataset()
+
+    saver = NineClassesDatasetSaver(csv_path=csv_path)
+    print(f"Target Dataset: {saver._get_dataset_name()}")
+
+    if saver.check_preprocessed_data_saved():
+        print("Dataset already exists. Skipping build.")
+    else:
+        saver.save_dataset()
+        print("Full dataset creation complete.")
 
 ## ----------------------------------------------------------------
 ## -------------------- 3D DATASET INTEGRATION --------------------
@@ -401,6 +472,7 @@ class NineClasses3dDatasetSaver(NineClassesDatasetSaver):
     def save_dataset(self):
         data_splits = self._load_raw_data()
         target_depth_mm = 3.0 # The physical depth wanted
+        target_slices = 20 # the smallest amount of samples for a 3mm depth found in the test dataset was 24. Set now to 20 to make sure it doesn break
 
         for split_enum, df in zip(DatasetSplit, data_splits):
             save_path = self._get_save_path() / split_enum.value
@@ -431,7 +503,19 @@ class NineClasses3dDatasetSaver(NineClassesDatasetSaver):
                         # Extract the 3mm sub-volume
                         relevant_volume = volume[start_idx:end_idx]
 
-                        for frame_idx, img in enumerate(relevant_volume):                          
+                        # select fixed amount samples per relevant volume
+                        n = len(relevant_volume)
+                        
+                        if n > target_slices:
+                            # uniform index sampling
+                            indices = np.linspace(0, n - 1, target_slices).astype(int)
+                            selected_volume = relevant_volume[indices]
+                        elif n< target_slices:
+                            raise ValueError(f"FIXED TARGET SLICE OF {target_slices} TOO SMALL. THIS VOLUME HAS {n} FRAMES")
+                        else:
+                            selected_volume = relevant_volume
+
+                        for frame_idx, img in enumerate(selected_volume):                          
                             # Normalize slice-wise
                             img = cv2.normalize(img, None, 0, 255, cv2.NORM_MINMAX)
                             img = np.uint8(img)
@@ -444,7 +528,7 @@ class NineClasses3dDatasetSaver(NineClassesDatasetSaver):
                             
                             row_out = row.copy()
                             row_out["img"] = str(full_img_path)
-                            row_out["n_frames"] = len(relevant_volume) # Total in 3mm crop 
+                            row_out["n_frames"] = len(selected_volume) # Total in 3mm crop must be equal to target_slices
                             row_out["slice_idx"] = frame_idx 
                             row_out["spacing"] = spacing
 
@@ -473,12 +557,8 @@ class VolumeFlexDataset(Dataset):
 
     def get_transform(self):
         return transforms.Compose([
-            transforms.ToPILImage(),
-            transforms.ToTensor(),
-            transforms.Resize(size=(224, 224),
-                              interpolation=InterpolationMode.BICUBIC,
-                              antialias=True),
-        ])
+            transforms.Lambda(lambda x: torch.from_numpy(x).float()),  # [D,H,W]
+            ])
     
     def __getitem__(self, idx):
         vol_id = self.volume_names[idx]
@@ -486,10 +566,13 @@ class VolumeFlexDataset(Dataset):
         group = self.volume_groups.get_group(vol_id).sort_values("slice_idx")
         
         slice_paths = group["img"].tolist()
-        label_int = int(group["label_int"].iloc[0]) # All slices MUST have same label
+        label_int = int(group["label_int"].iloc[0])
 
-        # Load all slices into a single NumPy volume [Slices, H, W]
-        volume_np = np.stack([np.load(p)["img"] for p in slice_paths])
+        volume_np = np.stack([np.load(p)["img"] for p in slice_paths])  # shape: [D, H, W]
+        volume_tensor = torch.from_numpy(volume_np).float()
+
+        # add channel dimension -> [C=1, D, H, W]
+        volume_tensor = volume_tensor.unsqueeze(0)
 
         if self.transform:
             volume_tensor = self.transform(volume_np)
@@ -502,31 +585,8 @@ class VolumeFlexDataset(Dataset):
         "label": torch.tensor(label_int, dtype=torch.long),
         "file_set_id": vol_id,
         "n_slices": len(slice_paths)
-    }
+        }
     
-
-def volume_collate_fn(batch):
-    """
-    Handle volumes with different slice counts per (unique) patient.
-    Returns a list of tensors for volumes to avoid padding overhead.
-    """
-    # Check if we are in contrastive mode
-    is_contrastive = isinstance(batch[0]['volume'], (list, tuple))
-    
-    if is_contrastive:
-        # Separate view 1 and view 2 for the whole batch
-        view1 = [item['volume'][0] for item in batch]
-        view2 = [item['volume'][1] for item in batch]
-        imgs = [view1, view2]
-    else:
-        imgs = [item['volume'] for item in batch]
-
-    return {
-        "img": imgs,
-        "label": torch.tensor([item['label'] for item in batch]),
-        "ids": [item['file_set_id'] for item in batch],
-        "n_slices": [item['n_slices'] for item in batch]
-    }
 
 class NineClasses3DDatasetLoader(NineClassesDatasetLoader):
     def __init__(self, 
@@ -553,19 +613,16 @@ class NineClasses3DDatasetLoader(NineClassesDatasetLoader):
         return self.train_dataset, self.val_dataset, self.test_dataset
 
     def build_dataloaders(self, sampler=None, batch_sampler=None):
-        """Overrides to include the volume_collate_fn."""
         if self.train_dataset is None:
             self.build_datasets()
 
         loader_args = {
             "num_workers": self.num_workers,
             "pin_memory": self.pin_memory,
-            "collate_fn": volume_collate_fn,
+            "batch_size": self.batch_size,
         }
         
-        if batch_sampler is not None:
-            loader_args["batch_sampler"] = batch_sampler
-        else:
+        if batch_sampler is None:
             loader_args["batch_size"] = self.batch_size
             loader_args["sampler"] = sampler
             loader_args["shuffle"] = (sampler is None)
@@ -574,15 +631,21 @@ class NineClasses3DDatasetLoader(NineClassesDatasetLoader):
         train_loader = DataLoader(self.train_dataset, **loader_args)
 
         val_loader = DataLoader(
-            self.val_dataset, batch_size=self.batch_size, shuffle=False,
-            num_workers=self.num_workers, pin_memory=self.pin_memory,
-            collate_fn=volume_collate_fn
+            self.val_dataset, 
+            batch_size=self.batch_size, 
+            shuffle=False,
+            num_workers=self.num_workers, 
+            pin_memory=self.pin_memory,
+            drop_last=False
         )
 
         test_loader = DataLoader(
-            self.test_dataset, batch_size=self.batch_size, shuffle=False,
-            num_workers=self.num_workers, pin_memory=self.pin_memory,
-            collate_fn=volume_collate_fn
+            self.test_dataset, 
+            batch_size=self.batch_size, 
+            shuffle=False,
+            num_workers=self.num_workers, 
+            pin_memory=self.pin_memory,
+            drop_last=False
         )
 
         return train_loader, val_loader, test_loader
@@ -632,7 +695,7 @@ class NineClasses3DDatasetLoader(NineClassesDatasetLoader):
 ## -------------------- BUILD 3D DATASET --------------------
 
 
-def run_test_builder(csv_path: str, max_samples_per_split: int = 5):
+def run_test_builder3d(csv_path: str, max_samples_per_split: int = 5):
     """
     Build a small subset of the dataset for debugging purposes.
     This avoids processing the full dataset.
@@ -703,7 +766,7 @@ def run_test_builder(csv_path: str, max_samples_per_split: int = 5):
     print(f"Test Run successful. Data located at: {test_base_dir}")
 
 
-def run_full_builder(csv_path: str):
+def run_full_builder3d(csv_path: str):
     print("Running FULL dataset builder...")
     if not Path(csv_path).exists():
         print(f"CSV not found at {csv_path}. Attempting merge...")
@@ -731,3 +794,9 @@ if __name__ == "__main__":
         run_test_builder(args.csv, max_samples_per_split=args.test_samples)
     else:
         run_full_builder(args.csv)
+
+    # 3D case
+    # if args.mode == "test":
+    #     run_test_builder3d(args.csv, max_samples_per_split=args.test_samples)
+    # else:
+    #     run_full_builder3d(args.csv)
