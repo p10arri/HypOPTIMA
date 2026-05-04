@@ -2225,7 +2225,7 @@ def hyperbolic_covariance(X: torch.Tensor, Y: torch.Tensor, k: float | torch.Ten
         raise ValueError("X and Y must have the same number of samples.")
 
     # Ensure k is tensor and points are in manifold
-    k = _as_k(X, k)
+    k = _as_k(X, k).to(X.device)
     X = project(X, k=k)
     Y = project(Y, k=k)
 
@@ -2239,12 +2239,12 @@ def hyperbolic_covariance(X: torch.Tensor, Y: torch.Tensor, k: float | torch.Ten
 
     # Hyperbolic Kernels
     # S(x, x') = 0.5 * (dist(o, x) + dist(o, x') - dist(x, x'))
-    Sx = 0.5 * (dx0 + dx.transpose(-2,-1) - Dx)
-    Ry = 0.5 * (dy0 + dy.transpose(-2,-1) - Dy)
+    Sx = 0.5 * (dx0 + dx0.transpose(-2,-1) - Dx)
+    Sy = 0.5 * (dy0 + dy0.transpose(-2,-1) - Dy)
 
     # Double centering
     Ax = double_center(Sx)
-    Ay = double_center(Ry)
+    Ay = double_center(Sy)
 
     # Empirical statistic
     hcov2 = (Ax * Ay).mean()

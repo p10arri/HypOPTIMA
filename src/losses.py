@@ -22,7 +22,8 @@ def get_loss(cfg, training_mode: TrainingMode) -> nn.Module:
     
     elif training_mode == TrainingMode.CONTRASTIVE:
         logger.info(f"Using PairwiseCELoss for {space.value} space")
-        return PairwiseCELoss(space=space, curvature=curvature, thau=thau)
+        # return PairwiseCELoss(space=space, curvature=curvature, thau=thau)
+        return PairwiseCELossRegularized(space=space, curvature=curvature, thau=thau, lambda_cov=0.05)
 
     elif training_mode == TrainingMode.SIMSIAM:
         logger.info(f"Using SimSiam Negative Similarity Loss for {space.value}")
@@ -130,15 +131,14 @@ class PairwiseCELossRegularized(nn.Module):
         - Euclidean: Penalizes off-diagonal correlations.
         - Hyperbolic: Uses HCov to maximize dependency between augmented views.
         """
-        N, D = z.shape
-        # Center the embeddings (z1 = z1 - z1.mean(dim=0))
-        z = z - z.mean(dim=0)
+        
         
         if self.manifold:
             # In Hyperbolic space, goal is to maximize the dependency (HCov) between augmented views X and Y.
-            hcov, _ = hyperbolic_covariance(x, y, k=self.k.to(x.device))
+            hcov, _ = hyperbolic_covariance(x, y, k=self.k)
             return -hcov # Return negative HCov because thus minimize the loss.
         else:  
+            N, D = x.shape
             # Standard Cross Correltation (Barlow Twins)
             x_centered = x - x.mean(dim=0)
             y_centered = y - y.mean(dim=0)

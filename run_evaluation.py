@@ -27,6 +27,10 @@ EXPERIMENTS_TO_EVAL = {
     "SphViT": "results/SphViT_OCTHeavy/SphViT_OCTHeavy_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
     "HypViT": "results/HypViT_OCTHeavy/HypViT_OCTHeavy_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
     "HypViT_RiemanAdam": "results/HypViT_OCTHeavy/HypViT_OCTHeavy_LINEVAL_normal_LR1e-3_Riemannian/linear_eval/linear_eval/models/best_model.pt",
+    "EucViT_Regularized": "results/EucViT_OCTHeavy_Regularization/EucViT_OCTHeavy_Regularization_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
+    "HypViT_Regularized" : "results/HypViT_OCTHeavy_Regularization/HypViT_OCTHeavy_Regularization_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt", 
+    "HypViT_RegularizedRiemanAdam": "results/HypViT_OCTHeavy_Regularization/HypViT_OCTHeavy_Regularization_LINEVAL_normal_LR1e-3_Riemannian/linear_eval/linear_eval/models/best_model.pt",
+    "SphViT_Regularized": "results/SphViT_OCTHeavy_Regularization/SphViT_OCTHeavy_Regularization_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
  }
 # ==========================================
 
