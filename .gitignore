@@ -11,6 +11,7 @@
 
 .private/
 legacy/
+
 OPTIMA/processed/nineclasses/test/
 OPTIMA/processed/nineclasses/val/
 OPTIMA/processed/nineclasses/train/
@@ -40,6 +41,7 @@ multirun/
 
 !gridsearch/results/data_plots/
 
+KERMANY/
 
 
 

@@ -90,3 +90,34 @@ def to_optimizer(value: str) -> OptimizerType:
 
 def to_augmentation(value: str) -> Augmentation:
     return Augmentation(value)
+
+# KERMANY
+class KermanyLabel(Enum):
+    CNV = 0
+    DME = 1
+    DRUSEN = 2
+    NORMAL = 3
+
+    @classmethod
+    def to_name(
+        cls,
+        labels: Union[int, List[int], torch.Tensor, np.ndarray]
+    ) -> List[str]:
+        # Professional handling of different input types
+        if isinstance(labels, torch.Tensor):
+            labels = labels.detach().cpu().numpy().flatten().tolist()
+        elif isinstance(labels, np.ndarray):
+            labels = labels.flatten().tolist()
+        elif isinstance(labels, int):
+            labels = [labels]
+
+    @classmethod
+    def to_id(cls, names: Union[str, List[str]]) -> List[int]:
+        if isinstance(names, str):
+            names = [names]
+        return [cls[name.upper()].value for name in names]
+    
+class KermanyDatasetSplit(Enum):
+    TRAIN = "train"
+    VAL   = "val"
+    TEST  = "tst"

@@ -21,13 +21,32 @@ def get_loss(cfg, training_mode: TrainingMode) -> nn.Module:
         return CrossEntropyLoss()
     
     elif training_mode == TrainingMode.CONTRASTIVE:
-        logger.info(f"Using PairwiseCELoss for {space.value} space")
-        # return PairwiseCELoss(space=space, curvature=curvature, thau=thau)
-        return PairwiseCELossRegularized(space=space, curvature=curvature, thau=thau, lambda_cov=0.05)
-
+        reg_type = getattr(cfg.optimizer, "regularization", None)
+        # Mapping for regularized losses
+        base_params = {"space": space, "curvature": curvature, "thau": thau}
+        reg_map = {
+            "covariance": (PairwiseCELossRegularized, {"lambda_cov": 0.05}),
+            "gw": (PairwiseCELossRegularizedGW, {"lambda_cov": 0.05, "lambda_gw": 0.1})
+        }
+        if not reg_type:
+            logger.info(f"Using PairwiseCELoss for {space.value} space")
+            return PairwiseCELoss(space=space, curvature=curvature, thau=thau)
+        
+        if reg_type in reg_map:
+            loss_cls, extra_params = reg_map[reg_type]
+            logger.info(f"Mode: CONTRASTIVE | Space: {space.value} | Regularization: {reg_type}")
+            return loss_cls(**base_params, **extra_params)
+        
+        raise ValueError(
+            f"Unsupported regularization type: '{reg_type}'. "
+            f"Supported types: {list(reg_map.keys())}"
+        )
+        
     elif training_mode == TrainingMode.SIMSIAM:
         logger.info(f"Using SimSiam Negative Similarity Loss for {space.value}")
         return ProjectorSimSiamLoss(space=space, curvature=curvature, thau=thau)
+
+    raise NotImplementedError(f"Training mode '{training_mode}' is not implemented in get_loss.")
 
 class PairwiseCELoss(nn.Module): 
     """
@@ -89,41 +108,20 @@ class PairwiseCELoss(nn.Module):
         
         return loss, stats
     
-class PairwiseCELossRegularized(nn.Module): 
+class PairwiseCELossRegularized(PairwiseCELoss): 
     """
-    Contrastive Loss geometry aware.
+    Contrastive Loss + Covariance Regularization geometry aware.
     """
     def __init__(self, space: Space, thau: float = 0.1, curvature: float = 1.0, lambda_cov: float = 0.05):
-        super().__init__()
-        self.space = space
-        self.thau = thau
+        super().__init__(space, thau, curvature)
         self.lambda_cov = lambda_cov
+        self.k = -abs(curvature) if self.space == Space.HYPERBOLIC else None
 
-        if self.space == Space.HYPERBOLIC:
-            self.manifold = PoincareBall(c=curvature)
-            self.k = -abs(curvature)
-        else:
-            self.manifold = None
-
-    def _get_similarity_matrix(self, x: torch.Tensor, y: torch.Tensor):
-        if self.manifold:
-            # For Hyperbolic, negative distance as a proxy for similarity
-            # unsqueeze(1) and unsqueeze(0) creates the pairwise distance matrix [B, B]
-            dist = self.manifold.dist(x.unsqueeze(1), y.unsqueeze(0))
-            return -dist 
-        else:
-            # Dot Product for euclidean
-            # Cosine Similarity for spherical
-            # Normalization done in the Projector
-            return torch.matmul(x,y.t()) 
-    
-    
-    def _off_diagonal(self, x):
-        # return a flattened view of the off-diagonal elements of a square matrix
+    def _off_diagonal(self, x: torch.Tensor) -> torch.Tensor:
+        """Extracts off-diagonal elements from a square matrix."""
         n, m = x.shape
         assert n == m
-        return x.flatten()[:-1].view(n - 1, n + 1)[:, 1:].flatten()
-    
+        return x.flatten()[:-1].view(n - 1, n + 1)[:, 1:].flatten()  
 
     def compute_covariance_loss(self, x: torch.Tensor, y: torch.Tensor = None):
         """
@@ -154,46 +152,81 @@ class PairwiseCELossRegularized(nn.Module):
         
     
     def forward(self, x: torch.Tensor, y: torch.Tensor) -> Tuple[torch.Tensor, Dict[str, float]]:
-        bsize = x.shape[0]
-        device = x.device
+        # Pairwise Contrastive Loss
+        ce_loss, stats = super().forward(x, y)
         
-        target = torch.arange(bsize, device=device)
-        # Mask self-similarity on the diagonal
-        eye_mask = torch.eye(bsize, device=device) * 1e9
-
-        # Contrastive Similarity
-        sim_xx = self._get_similarity_matrix(x, x) / self.thau - eye_mask
-        sim_xy = self._get_similarity_matrix(x, y) / self.thau
-
-        # Standard InfoNCE / NT-Xent structure
-        logits = torch.cat([sim_xy, sim_xx], dim=1) 
+        # Covariance Regularization
+        cov_loss = self.compute_covariance_loss(x, y)
         
-        # Stability trick: subtract max logits
-        logits = logits - logits.max(1, keepdim=True)[0].detach()
-        ce_loss = F.cross_entropy(logits, target) # cross entropy is manifold invariant
-        
-        # Convariance regulariztaion
-        cov_loss = self.compute_covariance_loss(x,y)
-
         total_loss = ce_loss + self.lambda_cov * cov_loss
 
-        with torch.no_grad():
-            acc = (logits.argmax(dim=1) == target).float().mean().item()
-
-            # Positive pairs vs Negative pairs separation
-            # logits01 diagonal= the positive pairs
-            pos_sim = torch.diag(sim_xy) 
-            stats = {
-                "loss/ce": ce_loss.item(),
-                "loss/cov": cov_loss.item(),
-                "loss/total_loss": total_loss.item(),
-                "logits/acc": acc,
-                "sim/pos_mean": pos_sim.mean().item(), # if value too high and logits/acc low -> COLLAPSE
-                "sim/diff": (pos_sim.mean() - sim_xy.mean()).item(), # Contrastive Gap. Low -> model fails to distinguish the augmented view
-            }
+        stats.update({
+            "loss/ce": ce_loss.item(),
+            "loss/cov": cov_loss.item(),
+            "loss/total_reg": total_loss.item()
+        })
         
         return total_loss, stats
 
+class PairwiseCELossRegularizedGW(PairwiseCELossRegularized): 
+    """
+    Contrastive Loss + Covariance + Gromov-wasserstein Regularization (only on Hyperbolic space) geometry aware.
+    """
+    def __init__(self, space: Space, thau: float = 0.1, curvature: float = 1.0, lambda_cov: float = 0.05, lambda_gw: float = 0.1):
+        super().__init__(space, thau, curvature, lambda_cov)
+        self.lambda_gw = lambda_gw
+
+    def compute_gw_loss(self, z_e: torch.Tensor, z_h: torch.Tensor) -> torch.Tensor:
+        """
+        Computes the Gromov-Wasserstein discrepancy between Euclidean 
+        and Hyperbolic distances.
+        """
+        # Pairwise Euclidean Distances
+        # Using squared Euclidean distance as the ground metric for source
+        dist_e = torch.cdist(z_e, z_e, p=2)
+        
+        if self.manifold:
+            # Pairwise Hyperbolic Distances
+            dist_h = self.manifold.dist(z_h.unsqueeze(1), z_h.unsqueeze(0))
+        else:
+            dist_h = torch.cdist(z_h, z_h, p=2)
+        
+        # Normalize distance matrices
+        dist_e = dist_e / (dist_e.max() + 1e-8)
+        dist_h = dist_h / (dist_h.max() + 1e-8)
+        
+        # GW Loss: Mean Squared Error between distance distributions
+        gw_loss = F.mse_loss(dist_e, dist_h)
+        
+        return gw_loss
+       
+    def forward(self, f_x: torch.Tensor, f_y: torch.Tensor, z_x: torch.Tensor, z_y: torch.Tensor) -> Tuple[torch.Tensor, Dict[str, float]]:
+        """
+        Args:
+            f_x: Euclidean features from the backbone of view 1
+            f_y: Euclidean features from the backbone of view 1
+            z_x: Hyperbolic embeddings of view 1
+            z_y: Hyperbolic embeddings of view 2
+        """
+
+        # Pairwise Covariance Loss from the parent class
+        total_loss, stats = super().forward(z_x, z_y)
+        
+        # Compute GW Regularization for both views
+        gw_loss_x = self.compute_gw_loss(f_x, z_x)
+        gw_loss_y = self.compute_gw_loss(f_y, z_y)
+        gw_loss = (gw_loss_x + gw_loss_y) / 2
+        
+        # Final weighted objective
+        final_loss = total_loss + self.lambda_gw * gw_loss
+        
+        # Update statistics
+        stats.update({
+            "loss/gw": gw_loss.item(),
+            "loss/total_reg_wg": final_loss.item()
+            })
+        return total_loss, stats
+    
 class ProjectorSimSiamLoss(nn.Module):
     """
     SimSiam loss adapted to project embeddings onto specific manifolds.

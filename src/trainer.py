@@ -55,6 +55,7 @@ class Trainer:
 
         self.model = model.to(self.device)
         self.optimizer = optimizer
+        self.gw_regularized = True if self.cfg.optimizer.regularization=="gw" else False
         self.scheduler = scheduler
 
         self.loss_fn = loss_fn
@@ -271,9 +272,17 @@ class Trainer:
             
         elif self.training_mode == TrainingMode.CONTRASTIVE:
             # images are two views of same image
-            z1 = self.model(images[0])['embeddings']
-            z2 = self.model(images[1])['embeddings']
-            loss, stats = self.loss_fn(z1, z2)
+            out1_dict = self.model(images[0])
+            out2_dict = self.model(images[1])
+            z1 = out1_dict['embeddings']
+            z2 = out2_dict['embeddings']
+
+            if self.gw_regularized:
+                f1 = out1_dict['features']
+                f2 = out2_dict['features']
+                loss, stats = self.loss_fn(f1, f2, z1, z2)
+            else:
+                loss, stats = self.loss_fn(z1, z2)
             outputs = z1
             
         elif self.training_mode == TrainingMode.SIMSIAM:
@@ -555,21 +564,40 @@ class Trainer:
             z1_embeddings = []
             z2_embeddings = []
 
+            # Store features for Gromov-Wasserstein Regularization
+            if self.gw_regularized:
+                f1_features = []
+                f2_features = []
+
             # Memory efficient volume iteration
             for i in range(num_volumes):
                 v1 = vol_list_1[i]
                 v2 = vol_list_2[i]
                 logger.debug(f"DEBUG: Vol {i} raw shape (Expected [Slices, H, W]): {v1.shape}")
 
-                z1 = self.model(vol_list_1[i])['embeddings'] # [1, D]
-                z2 = self.model(vol_list_2[i])['embeddings'] # [1, D]
+                out1_dict = self.model(vol_list_1[i])
+                out2_dict = self.model(vol_list_2[i])
+                z1 = out1_dict['embeddings'] # [1, D]
+                z2 = out2_dict['embeddings'] # [1, D]
                 z1_embeddings.append(z1)
                 z2_embeddings.append(z2)
+
+                if self.gw_regularized:
+                    f1_features.append(out1_dict['features'])
+                    f2_features.append(out2_dict['features'])
             
             all_z1 = torch.cat(z1_embeddings, dim=0)
             all_z2 = torch.cat(z2_embeddings, dim=0)
+            
 
-            loss, batch_stats = self.loss_fn(all_z1, all_z2)
+            if self.gw_regularized:
+                all_f1 = torch.cat(f1_features, dim=0)
+                all_f2 = torch.cat(f2_features, dim=0)
+
+                loss, batch_stats = self.loss_fn(all_f1, all_f2, all_z1, all_z2)
+
+            else:
+                loss, batch_stats = self.loss_fn(all_z1, all_z2)
             loss.backward()
         
         # Supervised Mode

@@ -32,6 +32,7 @@ optimizer:
   weight_decay: 0.
   warmup_epochs: 15
   riemannian: False # In Trainer linear_eval:  Only usefull for Hyperbolic Linear Evaluation
+  regularization: False # Options: False, covariance, gw (covariance + Gromov-Wasserstein)
 
 # TRAINER
 trainer:
