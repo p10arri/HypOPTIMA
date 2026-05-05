@@ -32,16 +32,16 @@ wandb/
 results/**/*
 
 # Allow test results
-!results/plots/
+!results/plots/**
 !results/evaluation_summary.csv
 !results/evaluation_summary3d.csv
 
 gridsearch/results/
 multirun/
 
-!gridsearch/results/data_plots/
+!gridsearch/results/data_plots/**
 
-!results/plots_regularization/
+!results/plots_regularization/**
 
 KERMANY/
 
