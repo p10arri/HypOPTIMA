@@ -18,7 +18,8 @@ class TrainingMode(Enum):
     # Self-supervised/Metric: 2 views of volume-> embeddings -> AveragePooled -> Projected -> PairwiseCELoss
     CONTRASTIVE3D = "contrastive3d"
     # Siamese SSL: 2 views -> projection/prediction head -> Cosine Similarity
-    SIMSIAM = "simsiam"
+    SIMSIAM = "simsiam" # TODO: Not integrated
+    
 
 class DatasetSplit(Enum):
     TRAIN = "train"

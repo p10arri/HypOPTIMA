@@ -10,8 +10,11 @@ from typing import Tuple, List, Union, Optional, Callable
 from abc import ABC, abstractmethod
 
 from loguru import logger
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import Dataset, DataLoader, Subset
 from torchvision import transforms
+from torchvision.transforms import InterpolationMode
+from copy import deepcopy
+from sklearn.model_selection import StratifiedKFold, train_test_split
 
 from src.utils.enums import DatasetSplit, KermanyLabel
 
@@ -132,6 +135,166 @@ class KermanyDatasetSaver(DatasetSaver):
         return np.uint8(img)
 
 
+class KermanyFlexDataset(Dataset):
+    def __init__(
+        self,
+        data: pd.DataFrame,
+        transform: Optional[Union[Callable, transforms.Compose]] = None
+    ):
+        self.data = data
+        self.transform = transform if transform else self.get_transform()
+
+    def __len__(self):
+        return len(self.data)
+
+    def get_transform(self):
+        return transforms.Compose([
+            transforms.ToPILImage(),
+            transforms.ToTensor(),
+            transforms.Resize(
+                size=(224, 224),
+                interpolation=InterpolationMode.BICUBIC,
+                antialias=True
+            )
+        ])
+
+    def __getitem__(self, idx):
+        row = self.data.iloc[idx]
+        path = row["img"]
+
+        label_int = int(row["label_int"])
+        label_enum = KermanyLabel(label_int)
+
+        sample = np.load(path)["img"]
+        sample = self.transform(sample)
+
+        return {
+            "img": sample,
+            "label": torch.tensor(label_int, dtype=torch.long),
+            "label_name": label_enum.name.lower(),
+            "patient_id": row["PatientID"],
+            "idx": idx,
+            "path": path,
+            "n_frames": row["n_frames"]
+        }
+
+    def get_labels(self) -> np.ndarray:
+        return self.data["label_int"].values
+    
+class KermanyDatasetLoader:
+    def __init__(
+        self,
+        batch_size: int = 32,
+        num_workers: int = 4,
+        pin_memory: bool = True,
+        base_dir: str | Path = PROCESSED_DATA_DIR / "kermany",
+        train_transform: Optional[Union[Callable, transforms.Compose]] = None,
+        test_transform: Optional[Union[Callable, transforms.Compose]] = None,
+        drop_last: bool = True,
+    ):
+        self.base_dir = Path(base_dir)
+        self.batch_size = batch_size
+        self.num_workers = num_workers
+        self.pin_memory = pin_memory
+
+        self.train_transform = train_transform
+        self.test_transform = test_transform
+        self.drop_last = drop_last
+
+        self.train_dataset = None
+        self.val_dataset = None
+        self.test_dataset = None
+
+    def load_csvs(self):
+        dfs = {split: pd.read_csv(self.base_dir / f"{split.value}.csv") for split in DatasetSplit}
+        return dfs[DatasetSplit.TRAIN], dfs[DatasetSplit.VAL], dfs[DatasetSplit.TEST]
+
+    def build_datasets(self):
+        train_df, val_df, test_df = self.load_csvs()
+
+        self.train_dataset = KermanyFlexDataset(train_df, self.train_transform)
+        self.val_dataset = KermanyFlexDataset(val_df, self.test_transform)
+        self.test_dataset = KermanyFlexDataset(test_df, self.test_transform)
+
+        return self.train_dataset, self.val_dataset, self.test_dataset
+
+    def build_full_dataset(self):
+        train_df, val_df, test_df = self.load_csvs()
+        full_df = pd.concat([train_df, val_df, test_df], ignore_index=True)
+        return KermanyFlexDataset(full_df, self.test_transform)
+
+    def build_dataloaders(self, sampler=None, batch_sampler=None):
+        if self.train_dataset is None:
+            self.build_datasets()
+
+        loader_args = {
+            "dataset": self.train_dataset,
+            "num_workers": self.num_workers,
+            "pin_memory": self.pin_memory,
+        }
+
+        if batch_sampler is not None:
+            loader_args["batch_sampler"] = batch_sampler
+        else:
+            loader_args["batch_size"] = self.batch_size
+            loader_args["sampler"] = sampler
+            loader_args["shuffle"] = (sampler is None)
+            loader_args["drop_last"] = self.drop_last
+
+        train_loader = DataLoader(**loader_args)
+
+        val_loader = DataLoader(
+            self.val_dataset,
+            batch_size=self.batch_size,
+            shuffle=False,
+            num_workers=self.num_workers,
+            pin_memory=self.pin_memory
+        )
+
+        test_loader = DataLoader(
+            self.test_dataset,
+            batch_size=self.batch_size,
+            shuffle=False,
+            num_workers=self.num_workers,
+            pin_memory=self.pin_memory
+        )
+
+        return train_loader, val_loader, test_loader
+
+    def build_fold_loaders(self, full_dataset: KermanyFlexDataset, train_idx, val_idx):
+        train_dataset = deepcopy(full_dataset)
+        val_dataset = deepcopy(full_dataset)
+
+        train_dataset.transform = self.train_transform
+        val_dataset.transform = self.test_transform
+
+        train_sub = Subset(train_dataset, train_idx)
+        val_sub = Subset(val_dataset, val_idx)
+
+        assert train_sub.dataset is train_dataset
+        assert val_sub.dataset is val_dataset
+        assert train_sub.dataset is not val_sub.dataset, "Dataset leakage detected!"
+
+        train_loader = DataLoader(
+            train_sub,
+            batch_size=self.batch_size,
+            shuffle=True,
+            num_workers=self.num_workers,
+            pin_memory=self.pin_memory,
+            drop_last=self.drop_last
+        )
+
+        val_loader = DataLoader(
+            val_sub,
+            batch_size=self.batch_size,
+            shuffle=False,
+            num_workers=self.num_workers,
+            pin_memory=self.pin_memory
+        )
+
+        return train_loader, val_loader
+    
+## -------------------- BUILD DATASET --------------------
 def run_builder(csv_root: str, is_test: bool = False):
     """
     Handles both full build and small subset build.
@@ -163,7 +326,40 @@ def run_builder(csv_root: str, is_test: bool = False):
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", type=str, default="test", choices=["full", "test"])
+    parser.add_argument("--mode", type=str, default="full", choices=["full", "test"])
     args = parser.parse_args()
 
-    run_builder(KERMANY_DATA_DIR, is_test=(args.mode == "full"))
+    run_builder(KERMANY_DATA_DIR, is_test=(args.mode == "test"))
+
+    # Sanity Check Dataloader
+    logger.info("Running DataLoader sanity check...")
+
+    output_folder = "kermany_TEST" if args.mode == "test" else "kermany"
+    loader_builder = KermanyDatasetLoader(
+        batch_size=8,
+        num_workers=2,
+        base_dir=PROCESSED_DATA_DIR / output_folder
+    )
+
+    train_loader, val_loader, test_loader = loader_builder.build_dataloaders()
+
+    batch = next(iter(train_loader))
+
+    imgs = batch["img"]
+    labels = batch["label"]
+    label_names = batch["label_name"]
+
+    logger.info(f"Train batch img shape: {imgs.shape}")   # [B, C, H, W]
+    logger.info(f"Train batch labels shape: {labels.shape}")
+    logger.info(f"Train batch labels: {labels.tolist()}")
+    logger.info(f"Train batch label_names: {list(label_names)}")
+
+    # check value range
+    logger.info(f"Image min/max: {imgs.min().item():.4f} / {imgs.max().item():.4f}")
+
+    # quick class histogram
+    unique, counts = torch.unique(labels, return_counts=True)
+    hist = {int(k): int(v) for k, v in zip(unique, counts)}
+    logger.info(f"Batch label histogram: {hist}")
+
+    logger.info("✅ DataLoader sanity check passed.")
