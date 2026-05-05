@@ -43,8 +43,13 @@ multirun/
 
 !results/plots_regularization/**
 
-KERMANY/
+OPTIMA/processed/kermany/test/
+OPTIMA/processed/kermany/val/
+OPTIMA/processed/kermany/train/
 
+OPTIMA/processed/kermany_TEST/test/
+OPTIMA/processed/kermany_TEST/val/
+OPTIMA/processed/kermany_TEST/train/
 
 
 
