@@ -19,6 +19,8 @@ class TrainingMode(Enum):
     CONTRASTIVE3D = "contrastive3d"
     # Siamese SSL: 2 views -> projection/prediction head -> Cosine Similarity
     SIMSIAM = "simsiam" # TODO: Not integrated
+    # Category Discovery: unlabeled + labeled data combination for a join training mode
+    CATEGORY_DISCOVERY = "category_discovery"
     
 
 class DatasetSplit(Enum):

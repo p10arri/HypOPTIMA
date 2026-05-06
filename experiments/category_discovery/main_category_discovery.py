@@ -1,0 +1,74 @@
+import os
+import hydra
+from hydra.core.hydra_config import HydraConfig
+
+from omegaconf import DictConfig, OmegaConf
+from loguru import logger
+import torch
+import geoopt
+
+from src.data.augmentations import  OCTNormalAugmentations, TestTransform
+from src.data.dataset_builder import NineClassesDatasetLoader
+from src.model.builder import build_model
+from src.losses import get_loss
+from src.utils.enums import Space, Augmentation
+
+from experiments.category_discovery.cd_src.kermany_dataset_builder import KermanyDatasetLoader
+from experiments.category_discovery.cd_src.joint_loader import CategoryDiscoveryDatasetLoader
+from experiments.category_discovery.cd_src.cd_trainer import CategoryDiscoveryTrainer, seed_all
+
+
+
+@hydra.main(config_path="config", config_name="config.yaml", version_base="1.3")
+def main(cfg: DictConfig):
+
+    # Experiment Setup
+    space = Space(cfg.space.name)
+    stage_name = cfg.stage_name
+    # Setup Logging
+    os.makedirs(cfg.logs_path, exist_ok=True)
+    log_path = os.path.join(cfg.logs_path, "runtime.log")
+
+    # Remove default handler if necessary and add file logger
+    logger.add(log_path, rotation="500 MB", backtrace=True, diagnose=True)
+    
+    seed_all(cfg.seed)
+
+    logger.info(f"🚀 Category-Discovery Experiment: {cfg.experiment}")
+    logger.info(f" Stage: {stage_name} | Space: {space.value}")   
+    
+    # Augmentations
+    # The same augmentation family is used for both labeled and unlabeled data.
+    # Labeled samples use a single augmented view (weaker setting), while
+    # unlabeled samples use two augmented views to support contrastive learning.
+
+    cfg_aug = OmegaConf.load("config/augmentations/oct_normal.yaml")
+    aug_params = cfg_aug.augmentations.parameters
+
+    train_aug_labeled =  OCTNormalAugmentations(**aug_params, two_views=False)
+    test_aug_labeled = TestTransform(image_size=cfg.data.image_size, two_views=False)
+    
+    train_aug_unlabeled = OCTNormalAugmentations(**aug_params, two_views=True)
+    test_aug_unlabeled = TestTransform(image_size=cfg.data.image_size, two_views=True)
+
+    # Data Loaders
+    labeled_loader = NineClassesDatasetLoader(
+            batch_size=cfg.data.batch_size,
+            num_workers=cfg.data.num_workers,
+            pin_memory=cfg.data.pin_memory,
+            train_transform=train_aug_labeled,
+            test_transform=test_aug_labeled,
+        )
+    
+    unlabeled_loader = KermanyDatasetLoader(
+            batch_size=cfg.data.batch_size,
+            num_workers=cfg.data.num_workers,
+            pin_memory=cfg.data.pin_memory,
+            train_transform=train_aug_unlabeled,
+            test_transform=test_aug_unlabeled,
+        )
+    
+    cd_loader = CategoryDiscoveryDatasetLoader(
+        labeled_loader=labeled_loader,
+        unlabeled_loader=unlabeled_loader
+    )
