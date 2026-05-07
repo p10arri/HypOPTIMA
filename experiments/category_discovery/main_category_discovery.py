@@ -9,18 +9,19 @@ import geoopt
 
 from src.data.augmentations import  OCTNormalAugmentations, TestTransform
 from src.data.dataset_builder import NineClassesDatasetLoader
-from src.model.builder import build_model
-from src.losses import get_loss
-from src.utils.enums import Space, Augmentation
+from src.utils.enums import Space, NineClassesLabel
 
 from experiments.category_discovery.cd_src.kermany_dataset_builder import KermanyDatasetLoader
-from experiments.category_discovery.cd_src.joint_loader import CategoryDiscoveryDatasetLoader
+from experiments.category_discovery.cd_src.joint_loader import CategoryDiscoveryJointLoader
+from experiments.category_discovery.cd_src.cd_losses import CategoryDiscoveryLoss
+from experiments.category_discovery.cd_src.cd_model_builder import build_cd_model
 from experiments.category_discovery.cd_src.cd_trainer import CategoryDiscoveryTrainer, seed_all
 
 
 
 @hydra.main(config_path="config", config_name="config.yaml", version_base="1.3")
 def main(cfg: DictConfig):
+    cfg.stage_name = "category_discovery"
 
     # Experiment Setup
     space = Space(cfg.space.name)
@@ -68,7 +69,46 @@ def main(cfg: DictConfig):
             test_transform=test_aug_unlabeled,
         )
     
-    cd_loader = CategoryDiscoveryDatasetLoader(
-        labeled_loader=labeled_loader,
-        unlabeled_loader=unlabeled_loader
+    # build loaders
+    l_train_loader, l_val_loader, l_test_loader = labeled_loader.build_dataloaders()
+    u_train_loader, u_val_loader, u_test_loader = unlabeled_loader.build_dataloaders()
+
+    
+    joint_train_loader = CategoryDiscoveryJointLoader(
+        labeled_loader=l_train_loader,
+        unlabeled_loader=u_train_loader,
     )
+    eval_loader = u_val_loader
+
+    # Model
+    num_classes = NineClassesLabel.num_classes() # num_classes are only for the classification head trained in labeled data (OPTIMA 9C)
+    model = build_cd_model(cfg, num_classes=num_classes)
+
+    # Loss and Optimizer
+    loss_fn = CategoryDiscoveryLoss(space=space,
+        curvature=getattr(cfg.space, "curvature", 0.0),
+        thau=getattr(cfg.space, "thau", 0.1),
+        lambda_sup=getattr(cfg.loss.lambda_sup, 1.0),
+        lambda_unsup=getattr(cfg.loss.lambda_unsup, 1.0),
+        regularization=getattr(cfg.optimizer.regularization, None))
+
+    optimizer = torch.optim.AdamW(
+            model.parameters(), 
+            lr=cfg.optimizer.lr, 
+            weight_decay=cfg.optimizer.weight_decay
+        )
+
+    # Training
+    trainer = CategoryDiscoveryTrainer(
+        cfg=cfg,
+        model=model,
+        loss_fn=loss_fn,
+        optimizer=optimizer,
+        joint_train_loader=joint_train_loader,
+        eval_loader=eval_loader,
+    )
+
+    trainer.fit()
+
+if __name__ == "__main__":
+    main()

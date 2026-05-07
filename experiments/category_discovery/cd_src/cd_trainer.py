@@ -95,9 +95,11 @@ class CategoryDiscoveryTrainer:
             self._setup_wandb()
 
         self.evaluator = CategoryDiscoveryEvaluator(
-            device=self.device,
+             device=self.device,
             num_known_classes=cfg.dataset.num_labeled_classes,
-            num_total_classes=cfg.dataset.num_total_classes  # Estimated K in paper
+            num_total_classes=cfg.dataset.num_total_classes,
+            space=self.space,
+            curvature=self.curvature,
         )
 
         # pseudo labels for unlabeled set (optional)

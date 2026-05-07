@@ -13,7 +13,7 @@ from experiments.category_discovery.cd_src.kermany_dataset_builder import Kerman
 # --------------------------------------------------
 # Joint Dataset Loader for Category Discovery
 # --------------------------------------------------
-class CategoryDiscoveryDatasetLoader:
+class CategoryDiscoveryJointLoader:
     """
     This loader builds TWO dataloaders:
       - labeled_loader   (NineClasses)
@@ -149,7 +149,7 @@ if __name__ == "__main__":
         drop_last=True
     )
 
-    cd_loader = CategoryDiscoveryDatasetLoader(
+    cd_loader = CategoryDiscoveryJointLoader(
         labeled_loader=labeled_loader,
         unlabeled_loader=unlabeled_loader
     )

@@ -11,7 +11,7 @@ echo "🚀 Starting Experiment Suite..."
 # COVARIANCE REGULARIZATION
 echo " Starting Covariance Regularization Experiment Suite..."
 
-Fixed Weight Decay
+# Fixed Weight Decay
 WEIGHTDECAY="1e-4"
 
 # Euclidean ViT
