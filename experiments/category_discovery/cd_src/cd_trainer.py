@@ -18,7 +18,7 @@ import wandb
 
 from experiments.category_discovery.cd_src.cd_losses import CategoryDiscoveryLoss
 from experiments.category_discovery.cd_src.cd_evaluator import CategoryDiscoveryEvaluator
-from src.utils.enums import Space, TrainingMode
+from src.utils.enums import Space, NineClassesLabel, KermanyLabel
 
 def seed_all(seed: int):
     np.random.seed(seed)
@@ -66,7 +66,7 @@ class CategoryDiscoveryTrainer:
         self.device = torch.device(cfg.device)
 
         self.space = Space(cfg.space.name)
-        self.curvature = OmegaConf.select(cfg, "space.curvature", default=0.0)
+        self.curvature = OmegaConf.select(cfg, "space.curvature", default=None)
 
         self.model = model.to(self.device)
 
@@ -95,9 +95,9 @@ class CategoryDiscoveryTrainer:
             self._setup_wandb()
 
         self.evaluator = CategoryDiscoveryEvaluator(
-             device=self.device,
-            num_known_classes=cfg.dataset.num_labeled_classes,
-            num_total_classes=cfg.dataset.num_total_classes,
+            device=self.device,
+            num_known_classes=NineClassesLabel.num_classes(),
+            num_total_classes=NineClassesLabel.num_classes(), # cross-granularity clustering under label-space mismatch
             space=self.space,
             curvature=self.curvature,
         )

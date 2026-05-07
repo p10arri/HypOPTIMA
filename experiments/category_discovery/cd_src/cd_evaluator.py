@@ -22,7 +22,7 @@ class CategoryDiscoveryEvaluator:
         num_known_classes: int,
         num_total_classes: int,
         space: Space,
-        curvature: float = 0.0,
+        curvature: float = None,
 
     ):
         self.device = device
@@ -37,11 +37,18 @@ class CategoryDiscoveryEvaluator:
         all_embs, all_targets = [], []
 
         for batch in loader:
+            # Unpack batch
+            if isinstance(batch, (list, tuple)):
+                x, targets = batch[0], batch[1]
+            else:
+                x = batch["img"]
+                targets = batch["label"]
 
-            x = batch["img"] if isinstance(batch, dict) else batch[0]
-            y = batch["label"] if isinstance(batch, dict) else batch[1]
+            if isinstance(x, list):
+                x = x[0] # only use the first view
             
             x = x.to(self.device)
+            targets = targets.to(self.device)
             
             out = model(x)
             # HypCD authors use the feature backbone output (Euclidean) for KMeans
@@ -49,7 +56,7 @@ class CategoryDiscoveryEvaluator:
             emb = out["embeddings"] 
             
             all_embs.append(emb.cpu())
-            all_targets.append(y.cpu())
+            all_targets.append(targets.cpu())
 
         all_embs = torch.cat(all_embs).numpy()
         all_targets = torch.cat(all_targets).numpy()
@@ -88,7 +95,6 @@ class CategoryDiscoveryEvaluator:
             n_clusters=self.num_total_classes,
             curvature=self.curvature,
             max_iter=100,
-            verbose=False,
         )
         kmeans.fit(embs)
 
@@ -100,7 +106,7 @@ class CategoryDiscoveryEvaluator:
 
         # Calculate Accuracy
         acc_all = self._cluster_acc(targets, y_pred)
-        
+
         acc_old = self._cluster_acc(targets[old_mask], y_pred[old_mask])
         acc_new = self._cluster_acc(targets[new_mask], y_pred[new_mask])
 

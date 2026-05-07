@@ -7,7 +7,7 @@ from loguru import logger
 import torch
 import geoopt
 
-from src.data.augmentations import  OCTNormalAugmentations, TestTransform
+from src.data.augmentations import  NormalAugmentations, OCTHeavyAugmentations, TestTransform
 from src.data.dataset_builder import NineClassesDatasetLoader
 from src.utils.enums import Space, NineClassesLabel
 
@@ -17,9 +17,12 @@ from experiments.category_discovery.cd_src.cd_losses import CategoryDiscoveryLos
 from experiments.category_discovery.cd_src.cd_model_builder import build_cd_model
 from experiments.category_discovery.cd_src.cd_trainer import CategoryDiscoveryTrainer, seed_all
 
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
-@hydra.main(config_path="config", config_name="config.yaml", version_base="1.3")
+@hydra.main(config_path=str(PROJECT_ROOT / "config"), config_name="config.yaml", version_base="1.3")
 def main(cfg: DictConfig):
     cfg.stage_name = "category_discovery"
 
@@ -39,17 +42,20 @@ def main(cfg: DictConfig):
     logger.info(f" Stage: {stage_name} | Space: {space.value}")   
     
     # Augmentations
-    # The same augmentation family is used for both labeled and unlabeled data.
-    # Labeled samples use a single augmented view (weaker setting), while
-    # unlabeled samples use two augmented views to support contrastive learning.
+    # NormalAugmentations for labeled data
+    cfg_aug = OmegaConf.load("config/augmentations/normal.yaml")
+    cfg_aug.update({"data":{"image_size": cfg.data.image_size}}) # inject image_size
 
-    cfg_aug = OmegaConf.load("config/augmentations/oct_normal.yaml")
-    aug_params = cfg_aug.augmentations.parameters
-
-    train_aug_labeled =  OCTNormalAugmentations(**aug_params, two_views=False)
+    aug_params = cfg_aug.parameters
+    train_aug_labeled =  NormalAugmentations(**aug_params, two_views=False)
     test_aug_labeled = TestTransform(image_size=cfg.data.image_size, two_views=False)
     
-    train_aug_unlabeled = OCTNormalAugmentations(**aug_params, two_views=True)
+    # OCTHeavyAugmentations for unlabeled data
+    cfg_aug = OmegaConf.load("config/augmentations/oct_heavy.yaml")
+    cfg_aug.update({"data":{"image_size": cfg.data.image_size}}) # inject image_size
+
+    aug_params = cfg_aug.parameters
+    train_aug_unlabeled =  OCTHeavyAugmentations(**aug_params, two_views=True)   
     test_aug_unlabeled = TestTransform(image_size=cfg.data.image_size, two_views=True)
 
     # Data Loaders
@@ -69,16 +75,14 @@ def main(cfg: DictConfig):
             test_transform=test_aug_unlabeled,
         )
     
-    # build loaders
-    l_train_loader, l_val_loader, l_test_loader = labeled_loader.build_dataloaders()
-    u_train_loader, u_val_loader, u_test_loader = unlabeled_loader.build_dataloaders()
-
-    
-    joint_train_loader = CategoryDiscoveryJointLoader(
-        labeled_loader=l_train_loader,
-        unlabeled_loader=u_train_loader,
+    # build loaders   
+    cd_loader = CategoryDiscoveryJointLoader(
+    labeled_loader=labeled_loader,
+    unlabeled_loader=unlabeled_loader,
     )
-    eval_loader = u_val_loader
+
+    joint_train_loader = cd_loader.build_joint_train_loader()
+    eval_loader = cd_loader.unlabeled_val_loader
 
     # Model
     num_classes = NineClassesLabel.num_classes() # num_classes are only for the classification head trained in labeled data (OPTIMA 9C)
@@ -88,9 +92,10 @@ def main(cfg: DictConfig):
     loss_fn = CategoryDiscoveryLoss(space=space,
         curvature=getattr(cfg.space, "curvature", 0.0),
         thau=getattr(cfg.space, "thau", 0.1),
-        lambda_sup=getattr(cfg.loss.lambda_sup, 1.0),
-        lambda_unsup=getattr(cfg.loss.lambda_unsup, 1.0),
-        regularization=getattr(cfg.optimizer.regularization, None))
+        lambda_sup=float(1.0 - cfg.loss.lambda_factor),
+        lambda_unsup=cfg.loss.lambda_factor,
+        regularization=cfg.optimizer.regularization
+        )
 
     optimizer = torch.optim.AdamW(
             model.parameters(), 

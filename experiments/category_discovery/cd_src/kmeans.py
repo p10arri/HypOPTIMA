@@ -8,6 +8,7 @@ from __future__ import annotations
 import torch
 import numpy as np
 from typing import Optional
+from loguru import logger
 
 from sklearn.base import BaseEstimator, ClusterMixin
 from sklearn.cluster import KMeans
@@ -28,7 +29,6 @@ class HyperbolicKMeans(BaseEstimator, ClusterMixin):
         curvature: float = 1.0,
         max_iter: int = 100,
         tol: float = 1e-5,
-        verbose: bool = False,
         device: str = "cpu",
     ):
         super().__init__()
@@ -37,7 +37,6 @@ class HyperbolicKMeans(BaseEstimator, ClusterMixin):
         self.curvature = curvature
         self.max_iter = max_iter
         self.tol = tol
-        self.verbose = verbose
         self.device = device
 
         self.manifold = PoincareBall(c=curvature)
@@ -84,7 +83,6 @@ class HyperbolicKMeans(BaseEstimator, ClusterMixin):
 
             # Initialized random centroids and assignment
             self._init_centroids(X)
-            prev_shift = float("inf")
             for epoch in range(self.max_iter):
 
                 # Assignment
@@ -116,17 +114,15 @@ class HyperbolicKMeans(BaseEstimator, ClusterMixin):
                 self.cluster_centers_ = self.centroids.detach().cpu().numpy()
                 self.labels_ = labels.detach().cpu().numpy()
 
-                if self.verbose:
-                    print(
-                        f"[HyperbolicKMeans] "
-                        f"Iter={epoch} "
-                        f"Shift={center_shift:.6f}"
-                        f"Inertia={self.inertia_:.4f}"
+                logger.debug(f"[DEBUG]"
+                    f"[HyperbolicKMeans] "
+                    f"Iter={epoch} "
+                    f"Shift={center_shift:.6f}"
+                    f"Inertia={self.inertia_:.4f}"
                     )
 
                 if center_shift < self.tol:
-                    if self.verbose:
-                        print(f"[HyperbolicKMeans] Converged at iter={epoch}")
+                    logger.debug(f"[DEBUG] [HyperbolicKMeans] Converged at iter={epoch}")
                     break
 
         return self
@@ -193,13 +189,11 @@ class SphericalKMeans(BaseEstimator, ClusterMixin):
         max_iter: int = 100,
         tol: float = 1e-5,
         random_state: Optional[int] = None,
-        verbose: bool = False,
     ):
         self.n_clusters = n_clusters
         self.max_iter = max_iter
         self.tol = tol
         self.random_state = random_state
-        self.verbose = verbose
 
         self.centroids = None
         self.labels_ = None
@@ -237,8 +231,8 @@ class SphericalKMeans(BaseEstimator, ClusterMixin):
             shift = np.linalg.norm(self.centroids - new_centroids)
             self.centroids = new_centroids
             self.labels_ = labels
-            if self.verbose:
-                print(f"[SphericalKMeans] Iter={it} Shift={shift:.6f}")
+            
+            logger.debug(f"[DEBUG] [SphericalKMeans] Iter={it} Shift={shift:.6f}")
 
             if shift < self.tol:
                 break
@@ -260,6 +254,8 @@ class GeometricKMeans:
         elif space == Space.SPHERICAL:
             self.kmeans = SphericalKMeans(n_clusters=n_clusters,**kwargs)
         elif space == Space.EUCLIDEAN:
+            # Sanity check: remove hyperbolic-specific
+            kwargs.pop("curvature", None)
             self.kmeans = EuclideanKMeans(n_clusters=n_clusters,**kwargs)
         else:
             raise ValueError(f"Unsupported space: {space}")

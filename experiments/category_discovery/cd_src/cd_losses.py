@@ -40,7 +40,7 @@ class CategoryDiscoveryLoss(nn.Module):
         # Unsupervised contrastive loss (geometry-aware)
         base_params = {"space": space, "curvature": curvature, "thau": thau}
 
-        if regularization is None:
+        if regularization is None or regularization is False:
             logger.info(f"[CategoryDiscoveryLoss] Using PairwiseCELoss ({space.value})")
             self.unsup_loss = PairwiseCELoss(**base_params)
 
@@ -58,7 +58,7 @@ class CategoryDiscoveryLoss(nn.Module):
         else:
             raise ValueError(
                 f"Unsupported regularization type: '{regularization}'. "
-                f"Supported: [None, 'covariance', 'gw']"
+                f"Supported: [None/False, 'covariance', 'gw']"
             )
 
     def forward(
