@@ -225,7 +225,7 @@ class PairwiseCELossRegularizedGW(PairwiseCELossRegularized):
             "loss/gw": gw_loss.item(),
             "loss/total_reg_wg": final_loss.item()
             })
-        return total_loss, stats
+        return final_loss, stats
     
 class ProjectorSimSiamLoss(nn.Module):
     """

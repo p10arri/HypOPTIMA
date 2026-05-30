@@ -17,6 +17,7 @@ from experiments.category_discovery.cd_src.joint_loader import CategoryDiscovery
 from experiments.category_discovery.cd_src.cd_model_builder import build_cd_model
 from experiments.category_discovery.cd_src.cd_evaluator import CategoryDiscoveryEvaluator
 from experiments.category_discovery.cd_src.cd_visualizer import CategoryDiscoveryVisualizer
+from experiments.category_discovery.cd_src.cd_trainer import seed_all
 
 # ==========================================
 # CONFIGURATION DICTIONARY
@@ -36,6 +37,7 @@ def register_custom_resolvers():
         OmegaConf.register_new_resolver("hydra", lambda x: f"hydra_placeholder_{x}")
 
 def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str = "results/evaluation_summary.csv"):
+    
     register_custom_resolvers()
     model_path = Path(model_path)
     
@@ -78,6 +80,8 @@ def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str
             "_transform_class_": aug_dict.get("_transform_class_"),
             "parameters": params
         })
+
+    seed_all(cfg.seed)
 
     device = cfg.device
     space = Space(cfg.space.name)
@@ -194,7 +198,7 @@ def save_results_to_csv(results: dict, metadata: dict, output_path: str):
     row["cluster_acc_all"] = results.get("eval/cluster_acc_all", 0.0)
     row["cluster_acc_old"] = results.get("eval/cluster_acc_old", 0.0)
     row["cluster_acc_new"] = results.get("eval/cluster_acc_new", 0.0)
-    
+
     row["mean_accuracy"] = results.get("mean_accuracy", 0.0)
     row["f1_macro"] = results.get("mean_f1_macro", 0.0)
     row["f1_weighted"] = results.get("mean_f1_weighted", 0.0)

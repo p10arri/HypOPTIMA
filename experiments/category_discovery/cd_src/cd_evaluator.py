@@ -11,7 +11,7 @@ from scipy.optimize import linear_sum_assignment
 from loguru import logger
 from sklearn.metrics import accuracy_score, f1_score, confusion_matrix, balanced_accuracy_score
 
-from src.utils.enums import Space
+from src.utils.enums import Space, UnionLabelMap
 from experiments.category_discovery.cd_src.kmeans import GeometricKMeans
 
 class CategoryDiscoveryEvaluator:
@@ -28,42 +28,19 @@ class CategoryDiscoveryEvaluator:
         self.num_total_classes = num_total_classes
         self.space = space
         self.curvature = curvature
+        self.semantic_map = UnionLabelMap.get_label_group_lookup()
 
     @torch.no_grad()
     def run(self, model: nn.Module, loader: DataLoader) -> Dict[str, Any]:
         model.eval()
         all_embs, all_targets = self._collect_results(model, loader)
-        cluster_metrics,_ = self._evaluate_clustering(all_embs, all_targets)
-        return cluster_metrics
+        diagnostics = self._evaluate_all_metrics(all_embs, all_targets)
+
+        return diagnostics
 
     @torch.no_grad()
     def evaluate_full_diagnostics(self, model: nn.Module, dataloader: DataLoader) -> Dict[str, Any]:
-        logger.info(f"Executing full diagnostic for Category Discovery on space:  {self.space.name}...")
-        
-        all_embs, all_targets = self._collect_results(model, dataloader)
-
-        diagnostics, y_pred = self._evaluate_clustering(all_embs, all_targets)
-
-        acc_all = diagnostics["eval/cluster_acc_all"]
-        
-        # Calculate split classification statistics using matched prediction spaces
-        hungarian_matched_preds = self._get_hungarian_mapped_predictions(all_targets, y_pred)
-        
-        class_stats = self._compute_gcd_subset_metrics(all_targets, hungarian_matched_preds)
-
-        diagnostics.update(
-            {
-            "mean_accuracy": acc_all,  # Maps back to standard CSV columns
-            **class_stats,
-            "raw": {
-                "embeddings": all_embs,
-                "labels": all_targets,
-                "predictions": y_pred
-                }
-            }
-        )
-        logger.info(f"Diagnostics Complete -> All Acc: {acc_all:.4f} | Old Acc: {diagnostics['eval/cluster_acc_old']:.4f} | New Acc: {diagnostics['eval/cluster_acc_new']:.4f}")
-        return diagnostics
+        return self.run(model, dataloader)
 
     def _collect_results(self, model: nn.Module, loader: DataLoader) -> Tuple[torch.Tensor, torch.Tensor]:
         model.eval()
@@ -101,17 +78,24 @@ class CategoryDiscoveryEvaluator:
         unique_labels = np.unique(all_targets)
         logger.debug(f"[DEBUG]: Unique labels in evaluator: {unique_labels}")  
         
-
         return all_embs, all_targets
 
+    def _get_global_hungarian_mapping(self, y_true: np.ndarray, y_pred: np.ndarray) -> Dict[int, int]:
+        D = self.num_total_classes
+        w = np.zeros((D, D), dtype=np.int64)
+        for i in range(y_pred.size):
+            w[y_pred[i], y_true[i]] += 1
+        row_ind, col_ind = linear_sum_assignment(w.max() - w)
+        return {row: col for row, col in zip(row_ind, col_ind)}
+    
     def _cluster_acc(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
         if y_true.size == 0:
             return 0.0
         y_true = y_true.astype(np.int64)
         y_pred = y_pred.astype(np.int64)
         
-        # Size of the cost matrix
-        D = max(y_pred.max(), y_true.max()) + 1
+        # Cost matrix
+        D = self.num_total_classes
         w = np.zeros((D, D), dtype=np.int64)
         for i in range(y_pred.size):
             w[y_pred[i], y_true[i]] += 1
@@ -121,74 +105,92 @@ class CategoryDiscoveryEvaluator:
         
         return sum([w[row_ind[i], col_ind[i]] for i in range(len(row_ind))]) / y_pred.size
 
-    def _get_hungarian_mapped_predictions(self, y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
-        """Map clusters to true labels using the Hungarian macthing."""
-        D = max(y_pred.max(), y_true.max()) + 1
+    def evaluate_open_set_proximity(self, embs: np.ndarray, targets: np.ndarray) -> Dict[str, Any]:
+        """
+        Forces clustering into only the KNOWN categories (K=9).
+        """       
+        # Map ground truth labels to known 9 classes
+        semantic_targets = np.array([self.semantic_map.get(t, t) for t in targets])
+        
+        kmeans = GeometricKMeans(
+            space=self.space,
+            n_clusters=self.num_known_classes,
+            curvature=self.curvature,
+            max_iter=100,
+        )
+        kmeans.fit(embs)
+        y_pred = kmeans.labels_
+        
+        # Cost matrix for matching
+        D = self.num_known_classes
         w = np.zeros((D, D), dtype=np.int64)
         for i in range(y_pred.size):
-            w[y_pred[i], y_true[i]] += 1
+            if y_pred[i] < D and semantic_targets[i] < D:
+                w[y_pred[i], semantic_targets[i]] += 1
+                
         row_ind, col_ind = linear_sum_assignment(w.max() - w)
+        base_mapping = {row: col for row, col in zip(row_ind, col_ind)}
+        y_matched = np.array([base_mapping.get(p, p) for p in y_pred])
         
-        mapping = {row: col for row, col in zip(row_ind, col_ind)}
-        return np.array([mapping.get(p, p) for p in y_pred])
-
-    def _compute_gcd_subset_metrics(self, y_true: np.ndarray, y_matched: np.ndarray) -> Dict[str, float]:
-        """Compute F1-Scores and Balanced Accuracies split across subgroups."""
-
-        old_mask = y_true < self.num_known_classes # Old mask targets: 0, 1, 2, 3, 4, 5, 6, 7, 8
-        new_mask = y_true >= self.num_known_classes # New mask targets: 9, 10, 11, 12
-
-        metrics = {}
-        # Helper to compute macro metrics safely
-        def get_sub_metrics(suffix: str, mask: np.ndarray):
-            t_sub = y_true[mask]
-            p_sub = y_matched[mask]
-            if t_sub.size == 0:
-                return {}
-            return {
-                f"f1_macro_{suffix}": float(f1_score(t_sub, p_sub, average="macro", zero_division=0)),
-                f"balanced_accuracy_{suffix}": float(balanced_accuracy_score(t_sub, p_sub)),
-            }
-
-        metrics.update(get_sub_metrics("all", np.ones_like(old_mask)))
-        metrics.update(get_sub_metrics("old", old_mask))
-        metrics.update(get_sub_metrics("new", new_mask))
+        new_mask = semantic_targets >= self.num_known_classes
+        proximity_acc_new = np.mean(y_matched[new_mask] == semantic_targets[new_mask]) if np.any(new_mask) else 0.0
+        proximity_acc_all = np.mean(y_matched == semantic_targets)
         
-        metrics["mean_f1_macro"] = metrics.get("f1_macro_all", 0.0)
-        metrics["mean_f1_weighted"] = float(f1_score(y_true, y_matched, average="weighted", zero_division=0))
+        return {
+            "eval/open_set_proximity_acc_new": float(proximity_acc_new),
+            "eval/open_set_proximity_acc_all": float(proximity_acc_all),
+        }
+    
+    def _evaluate_all_metrics(self, embs: np.ndarray, targets: np.ndarray) -> Dict[str, Any]:
+        logger.info(f"Running Geometric KMeans (K={self.num_total_classes})...")
         
-        return metrics
+        # Map targets to union evaluation space (K=11)
+        semantic_targets = np.array([self.semantic_map.get(t, t) for t in targets])
 
-    def _evaluate_clustering(self, embs: np.ndarray, targets: np.ndarray) -> Dict[str, Any]:
-        """
-        Evaluates KMeans clustering segmented by 'Old' (seen) vs 'New' (unseen) classes.
-        """
-        logger.info(f"Running KMeans (K={self.num_total_classes})...")
-        
         kmeans = GeometricKMeans(
             space=self.space,
             n_clusters=self.num_total_classes,
             curvature=self.curvature,
             max_iter=100,
         )
-
         kmeans.fit(embs)
         y_pred = kmeans.labels_
 
-        # Create masks for performance segmentation
-        old_mask = targets < self.num_known_classes # Old mask targets: 0, 1, 2, 3, 4, 5, 6, 7, 8
-        new_mask = targets >= self.num_known_classes # New mask targets: 9, 10, 11, 12
+        # GLOBAL Hungarian Mapping
+        global_mapping = self._get_global_hungarian_mapping(semantic_targets, y_pred)
+        y_matched = np.array([global_mapping.get(p, p) for p in y_pred])
 
-        # Accuracy
-        acc_all = self._cluster_acc(targets, y_pred)
-        acc_old = self._cluster_acc(targets[old_mask], y_pred[old_mask]) if np.any(old_mask) else 0.0
-        acc_new = self._cluster_acc(targets[new_mask], y_pred[new_mask]) if np.any(new_mask) else 0.0
+        # classification separation masks
+        old_mask = semantic_targets < self.num_known_classes
+        new_mask = semantic_targets >= self.num_known_classes
+
+        # Global GCD Cluster Accuracy
+        acc_all = np.mean(y_matched == semantic_targets)
+        acc_old = np.mean(y_matched[old_mask] == semantic_targets[old_mask]) if np.any(old_mask) else 0.0
+        acc_new = np.mean(y_matched[new_mask] == semantic_targets[new_mask]) if np.any(new_mask) else 0.0
 
         results = {
-            "eval/cluster_acc_all": acc_all,
-            "eval/cluster_acc_old": acc_old,
-            "eval/cluster_acc_new": acc_new,
+            "eval/cluster_acc_all": float(acc_all),
+            "eval/cluster_acc_old": float(acc_old),
+            "eval/cluster_acc_new": float(acc_new),
+            "mean_accuracy": float(acc_all),
+            "f1_macro_all": float(f1_score(semantic_targets, y_matched, average="macro", zero_division=0)),
+            "f1_macro_old": float(f1_score(semantic_targets[old_mask], y_matched[old_mask], average="macro", zero_division=0)) if np.any(old_mask) else 0.0,
+            "f1_macro_new": float(f1_score(semantic_targets[new_mask], y_matched[new_mask], average="macro", zero_division=0)) if np.any(new_mask) else 0.0,
+            "balanced_accuracy_all": float(balanced_accuracy_score(semantic_targets, y_matched)),
+            "balanced_accuracy_old": float(balanced_accuracy_score(semantic_targets[old_mask], y_matched[old_mask])) if np.any(old_mask) else 0.0,
+            "balanced_accuracy_new": float(balanced_accuracy_score(semantic_targets[new_mask], y_matched[new_mask])) if np.any(new_mask) else 0.0,
         }
-        
+
         logger.info(f"Results: All: {acc_all:.4f} | Old: {acc_old:.4f} | New: {acc_new:.4f}")
-        return results, y_pred
+        
+        proximity_results = self.evaluate_open_set_proximity(embs, targets)
+        results.update(proximity_results)
+        logger.info(f"Open-Set Proximity (New): {proximity_results['eval/open_set_proximity_acc_new']:.4f}")
+
+        results["raw"] = {
+            "embeddings": embs,
+            "labels": targets,
+            "predictions": y_pred
+        }
+        return results

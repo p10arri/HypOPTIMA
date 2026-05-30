@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import List, Union, Any
+from typing import List, Union, Dict
 import torch
 import numpy as np
 
@@ -129,3 +129,48 @@ class KermanyLabel(Enum):
         if isinstance(names, str):
             names = [names]
         return [cls[name.upper()].value for name in names]
+    
+
+class UnionLabelMap:
+    # NOTE: KermanyLabel.CNV is the disease space containing CNV1; CNV2 and CNV3; but these three do not comprehend the whole disease space.
+
+    _LABEL_UNION_GROUPS = [
+        {"name": "DME",     "ids": {3, 10}},       # {DME, Kermany.DME}
+        {"name": "HEALTHY", "ids": {5, 12}},       # {HEALTHY, Kermany.NORMAL}
+    ]
+
+    @classmethod
+    def get_label_group_lookup(cls) -> Dict[int, int]:
+        """
+        Total clusters (K) = 11
+        """
+        lookup = {}
+        # Map all 9 primary known classes to themselves (0->0, 1->1, ..., 8->8)
+        for i in range(NineClassesLabel.num_classes()):
+            lookup[i] = i
+
+        # Map the intersecting sets to a shared group index
+        for group_idx, group in enumerate(cls._LABEL_UNION_GROUPS):
+            for class_id in group["ids"]:
+                lookup[class_id] = group_idx
+
+        # Kermany.CNV
+        lookup[9] = 9 
+        
+        # Kermany.DRUSEN
+        lookup[11] = 10
+
+        return lookup
+
+    @classmethod
+    def get_uncollapsed_names(cls) -> Dict[int, str]:
+        name_map = {c.value: c.name for c in NineClassesLabel}
+        
+        name_map[9] = "CNV_NEW"
+        name_map[10] = "DRUSEN_NEW"
+
+        return name_map
+    
+    @classmethod
+    def num_classes(cls) -> int:
+        return 11

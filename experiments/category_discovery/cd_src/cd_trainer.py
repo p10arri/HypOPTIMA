@@ -18,7 +18,7 @@ import wandb
 
 from experiments.category_discovery.cd_src.cd_losses import CategoryDiscoveryLoss
 from experiments.category_discovery.cd_src.cd_evaluator import CategoryDiscoveryEvaluator
-from src.utils.enums import Space, NineClassesLabel, KermanyLabel
+from src.utils.enums import Space, NineClassesLabel, KermanyLabel, UnionLabelMap
 
 def seed_all(seed: int):
     np.random.seed(seed)
@@ -94,21 +94,23 @@ class CategoryDiscoveryTrainer:
         if self.wandb:
             self._setup_wandb()
 
+        # Union of labels: NineClassesLabel (9) +  KermanyLabel(2). KermanyLabel.CNV and KermanyLabel.DRUSEN are the only new classes to discover
+        # NOTE: KermanyLabel.CNV is the disease space containing CNV1; CNV2 and CNV3; but these three do not comprehend the whole disease space.
+        self.num_total_classes = UnionLabelMap.num_classes()
+        
         self.evaluator = CategoryDiscoveryEvaluator(
             device=self.device,
-            num_known_classes=NineClassesLabel.num_classes(),
-            num_total_classes=NineClassesLabel.num_classes() + KermanyLabel.num_classes(),
+            num_known_classes = NineClassesLabel.num_classes(),
+            num_total_classes = self.num_total_classes,
             space=self.space,
             curvature=self.curvature,
         )
 
-        # pseudo labels for unlabeled set (optional)
-        self.pseudo_labels = None
-
         logger.info(
             f"CategoryDiscoveryTrainer Initialized | "
             f"Space={self.space.name} (c={self.curvature}) | "
-            f"Model={self.model.__class__.__name__}"
+            f"Model={self.model.__class__.__name__} |"
+            f"Evaluation Total Classes (K)={self.num_total_classes}"
         )
 
     def _setup_wandb(self):
@@ -248,7 +250,6 @@ class CategoryDiscoveryTrainer:
 
         z1 = out_u1["embeddings"]
         z2 = out_u2["embeddings"]
-        # Optional Euclidean backbone features (needed only for GW regularization)
         f1 = out_u1["features"]
         f2 = out_u2["features"]
 
@@ -291,7 +292,6 @@ class CategoryDiscoveryTrainer:
     def evaluate(self) -> Tuple[float, bool]:
         self.model.eval()
 
-        # KMeans clustering on Euclidean
         eval_metrics = self.evaluator.run(
             model=self.model,
             loader=self.eval_loader,
