@@ -96,10 +96,10 @@ def to_augmentation(value: str) -> Augmentation:
 
 # KERMANY
 class KermanyLabel(Enum):
-    CNV = 0
-    DME = 1
-    DRUSEN = 2
-    NORMAL = 3
+    CNV = 9
+    DME = 10
+    DRUSEN = 11
+    NORMAL = 12
 
     @classmethod
     def num_classes(cls) -> int:

@@ -97,7 +97,7 @@ class CategoryDiscoveryTrainer:
         self.evaluator = CategoryDiscoveryEvaluator(
             device=self.device,
             num_known_classes=NineClassesLabel.num_classes(),
-            num_total_classes=NineClassesLabel.num_classes(), # cross-granularity clustering under label-space mismatch
+            num_total_classes=NineClassesLabel.num_classes() + KermanyLabel.num_classes(),
             space=self.space,
             curvature=self.curvature,
         )
@@ -204,7 +204,7 @@ class CategoryDiscoveryTrainer:
             logger.error(f"No checkpoint found at {checkpoint_path}")
             return
         
-        checkpoint = torch.load(checkpoint_path)
+        checkpoint = torch.load(checkpoint_path, weights_only=False)
 
         self.model.load_state_dict(checkpoint['model_state_dict'])
         self.optimizer.load_state_dict(checkpoint['optimizer_state_dict'])

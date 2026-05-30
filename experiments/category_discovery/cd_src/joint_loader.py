@@ -4,15 +4,30 @@ from pathlib import Path
 from typing import Optional, Union, Callable, Tuple
 from loguru import logger
 
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, ConcatDataset
 from torchvision import transforms
 
 from src.data.dataset_builder import NineClassesDatasetLoader
 from experiments.category_discovery.cd_src.kermany_dataset_builder import KermanyDatasetLoader
 
-# --------------------------------------------------
-# Joint Dataset Loader for Category Discovery
-# --------------------------------------------------
+
+class EvalDatasetWrapper(torch.utils.data.Dataset):
+    def __init__(self, dataset):
+        self.dataset = dataset
+        
+    def __len__(self):
+        return len(self.dataset)
+        
+    def __getitem__(self, idx):
+        item = self.dataset[idx]
+        # Return ONLY the keys needed for evaluation
+        # ensures both datasets look identical
+        return {
+            "img": item["img"],
+            "label": item["label"],
+            "idx": item["idx"]
+        }
+    
 class CategoryDiscoveryJointLoader:
     """
     This loader builds TWO dataloaders:
@@ -74,6 +89,23 @@ class CategoryDiscoveryJointLoader:
 
         return JointLoader(self.labeled_train_loader, self.unlabeled_train_loader)
 
+    def build_joint_test_loader(self):
+        if self.labeled_val_loader is None or self.unlabeled_val_loader is None:
+            self.build_dataloaders()
+
+        # Wrap them to standardize the dictionary keys
+        ds_old = EvalDatasetWrapper(self.labeled_val_loader.dataset)
+        ds_new = EvalDatasetWrapper(self.unlabeled_val_loader.dataset)
+
+        joint_dataset = torch.utils.data.ConcatDataset([ds_old, ds_new])
+        
+        return torch.utils.data.DataLoader(
+            joint_dataset,
+            batch_size=self.unlabeled_loader_builder.batch_size,
+            shuffle=False,
+            num_workers=self.unlabeled_loader_builder.num_workers,
+            pin_memory=self.unlabeled_loader_builder.pin_memory
+        )
 
 class JointLoader:
     """

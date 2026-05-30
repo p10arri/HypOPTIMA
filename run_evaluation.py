@@ -29,6 +29,7 @@ EXPERIMENTS_TO_EVAL = {
     "HypViT_RiemanAdam": "results/HypViT_OCTHeavy/HypViT_OCTHeavy_LINEVAL_normal_LR1e-3_Riemannian/linear_eval/linear_eval/models/best_model.pt",
  }
 # ==========================================
+# ==========================================
 
 def register_custom_resolvers():
     if not OmegaConf.has_resolver("hydra"):

@@ -1,4 +1,5 @@
 import os
+import sys
 import hydra
 from hydra.core.hydra_config import HydraConfig
 
@@ -26,6 +27,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 def main(cfg: DictConfig):
     cfg.stage_name = "category_discovery"
 
+    # Remove all default loguru handlers and re-add INFO level only
+    logger.remove()
+    logger.add(sys.stdout, level="INFO")
+
     # Experiment Setup
     space = Space(cfg.space.name)
     stage_name = cfg.stage_name
@@ -34,7 +39,7 @@ def main(cfg: DictConfig):
     log_path = os.path.join(cfg.logs_path, "runtime.log")
 
     # Remove default handler if necessary and add file logger
-    logger.add(log_path, rotation="500 MB", backtrace=True, diagnose=True)
+    logger.add(log_path, rotation="500 MB", backtrace=True, diagnose=True, level="INFO")
     
     seed_all(cfg.seed)
 
@@ -48,7 +53,6 @@ def main(cfg: DictConfig):
 
     aug_params = cfg_aug.parameters
     train_aug_labeled =  NormalAugmentations(**aug_params, two_views=False)
-    test_aug_labeled = TestTransform(image_size=cfg.data.image_size, two_views=False)
     
     # OCTHeavyAugmentations for unlabeled data
     cfg_aug = OmegaConf.load("config/augmentations/oct_heavy.yaml")
@@ -56,7 +60,9 @@ def main(cfg: DictConfig):
 
     aug_params = cfg_aug.parameters
     train_aug_unlabeled =  OCTHeavyAugmentations(**aug_params, two_views=True)   
-    test_aug_unlabeled = TestTransform(image_size=cfg.data.image_size, two_views=True)
+
+    test_aug = TestTransform(image_size=cfg.data.image_size, two_views=False)
+
 
     # Data Loaders
     labeled_loader = NineClassesDatasetLoader(
@@ -64,7 +70,7 @@ def main(cfg: DictConfig):
             num_workers=cfg.data.num_workers,
             pin_memory=cfg.data.pin_memory,
             train_transform=train_aug_labeled,
-            test_transform=test_aug_labeled,
+            test_transform=test_aug,
         )
     
     unlabeled_loader = KermanyDatasetLoader(
@@ -72,17 +78,18 @@ def main(cfg: DictConfig):
             num_workers=cfg.data.num_workers,
             pin_memory=cfg.data.pin_memory,
             train_transform=train_aug_unlabeled,
-            test_transform=test_aug_unlabeled,
+            test_transform=test_aug,
         )
     
     # build loaders   
     cd_loader = CategoryDiscoveryJointLoader(
-    labeled_loader=labeled_loader,
-    unlabeled_loader=unlabeled_loader,
+        labeled_loader=labeled_loader,
+        unlabeled_loader=unlabeled_loader,
     )
 
     joint_train_loader = cd_loader.build_joint_train_loader()
-    eval_loader = cd_loader.unlabeled_val_loader
+    # Evaluation uses the combined single-stream loader
+    eval_loader = cd_loader.build_joint_test_loader()
 
     # Model
     num_classes = NineClassesLabel.num_classes() # num_classes are only for the classification head trained in labeled data (OPTIMA 9C)

@@ -252,6 +252,8 @@ class GeometricKMeans:
         if space == Space.HYPERBOLIC:
             self.kmeans = HyperbolicKMeans(n_clusters=n_clusters,**kwargs)
         elif space == Space.SPHERICAL:
+            # Sanity check: remove hyperbolic-specific
+            kwargs.pop("curvature", None)
             self.kmeans = SphericalKMeans(n_clusters=n_clusters,**kwargs)
         elif space == Space.EUCLIDEAN:
             # Sanity check: remove hyperbolic-specific
