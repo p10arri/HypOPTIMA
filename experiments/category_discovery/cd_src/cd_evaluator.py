@@ -112,9 +112,12 @@ class CategoryDiscoveryEvaluator:
         # Map ground truth labels to known 9 classes
         semantic_targets = np.array([self.semantic_map.get(t, t) for t in targets])
         
+        # Force everything greater than or equal to known classes to a single "Unknown" index
+        open_set_targets = np.where(semantic_targets >= self.num_known_classes, self.num_known_classes, semantic_targets)
+
         kmeans = GeometricKMeans(
             space=self.space,
-            n_clusters=self.num_known_classes,
+            n_clusters=self.num_known_classes + 1,
             curvature=self.curvature,
             max_iter=100,
         )
@@ -122,7 +125,7 @@ class CategoryDiscoveryEvaluator:
         y_pred = kmeans.labels_
         
         # Cost matrix for matching
-        D = self.num_known_classes
+        D = self.num_known_classes +1
         w = np.zeros((D, D), dtype=np.int64)
         for i in range(y_pred.size):
             if y_pred[i] < D and semantic_targets[i] < D:
@@ -132,9 +135,9 @@ class CategoryDiscoveryEvaluator:
         base_mapping = {row: col for row, col in zip(row_ind, col_ind)}
         y_matched = np.array([base_mapping.get(p, p) for p in y_pred])
         
-        new_mask = semantic_targets >= self.num_known_classes
-        proximity_acc_new = np.mean(y_matched[new_mask] == semantic_targets[new_mask]) if np.any(new_mask) else 0.0
-        proximity_acc_all = np.mean(y_matched == semantic_targets)
+        new_mask = open_set_targets == self.num_known_classes
+        proximity_acc_new = np.mean(y_matched[new_mask] == open_set_targets[new_mask]) if np.any(new_mask) else 0.0
+        proximity_acc_all = np.mean(y_matched == open_set_targets)
         
         return {
             "eval/open_set_proximity_acc_new": float(proximity_acc_new),

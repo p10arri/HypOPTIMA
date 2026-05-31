@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 
 from src.data.augmentations import TestTransform
 from src.data.dataset_builder import NineClassesDatasetLoader
-from src.utils.enums import Space, NineClassesLabel, KermanyLabel
+from src.utils.enums import Space, NineClassesLabel, KermanyLabel, UnionLabelMap
 
 from experiments.category_discovery.cd_src.kermany_dataset_builder import KermanyDatasetLoader
 from experiments.category_discovery.cd_src.joint_loader import CategoryDiscoveryJointLoader
@@ -129,7 +129,7 @@ def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str
     evaluator = CategoryDiscoveryEvaluator(
         device=device,
         num_known_classes=NineClassesLabel.num_classes(),
-        num_total_classes=NineClassesLabel.num_classes() + KermanyLabel.num_classes(),
+        num_total_classes=NineClassesLabel.num_classes() + KermanyLabel.num_classes(), # UnionLabelMap.num_classes(), # using the union of classes to evaluate
         space=space,
         curvature=curvature,
     )
@@ -157,7 +157,7 @@ def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str
 
 
     # Visualization
-    viz_dir = Path("results/plots") / display_name
+    viz_dir = Path("results/plots_category_discovery") / display_name
     viz_dir.mkdir(parents=True, exist_ok=True)
     
     raw_embs = results["raw"]["embeddings"]

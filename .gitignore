@@ -42,6 +42,7 @@ multirun/
 !gridsearch/results/data_plots/**
 
 !results/plots_regularization/**
+!results/plots_category_discovery/**
 
 OPTIMA/processed/kermany/test/
 OPTIMA/processed/kermany/val/
