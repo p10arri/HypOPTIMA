@@ -147,8 +147,10 @@ class CategoryDiscoveryEvaluator:
     def _evaluate_all_metrics(self, embs: np.ndarray, targets: np.ndarray) -> Dict[str, Any]:
         logger.info(f"Running Geometric KMeans (K={self.num_total_classes})...")
         
-        # Map targets to union evaluation space (K=11)
-        semantic_targets = np.array([self.semantic_map.get(t, t) for t in targets])
+        semantic_targets = targets
+        # Map targets to union evaluation space (K=11) if expected number of classes 11
+        if self.num_total_classes == UnionLabelMap.num_classes():
+            semantic_targets = np.array([self.semantic_map.get(t, t) for t in targets])
 
         kmeans = GeometricKMeans(
             space=self.space,
