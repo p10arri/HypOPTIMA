@@ -160,7 +160,7 @@ class CategoryDiscoveryVisualizer(Visualizer):
         embs_2d = self._prepare_2d_embeddings(embs)
         class_names_list = np.array(self._get_gcd_class_names(labels))
 
-        allowed_targets = {"CNV1", "CNV2", "CNV3", "DME", "DME_NEW", "HEALTHY_NEW", "HEALTHY"}
+        allowed_targets = {"CNV1", "CNV2", "CNV3", "CNV_NEW", "DME", "DME_NEW", "HEALTHY_NEW", "HEALTHY"}
         
 
         mask = np.isin(class_names_list, list(allowed_targets))
