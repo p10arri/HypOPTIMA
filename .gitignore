@@ -43,6 +43,7 @@ multirun/
 
 !results/plots_regularization/**
 !results/plots_category_discovery/**
+!results/evaluation_category_discovery_summary.csv
 
 OPTIMA/processed/kermany/test/
 OPTIMA/processed/kermany/val/
