@@ -1,0 +1,126 @@
+import os
+import sys
+import hydra
+from hydra.core.hydra_config import HydraConfig
+
+from omegaconf import DictConfig, OmegaConf
+from loguru import logger
+import torch
+import geoopt
+
+from src.data.augmentations import  NormalAugmentations, OCTHeavyAugmentations, TestTransform
+from src.data.dataset_builder import NineClassesDatasetLoader
+from src.utils.enums import Space, NineClassesLabel
+
+from experiments.category_discovery.cd_src.kermany_dataset_builder import KermanyDatasetLoader
+from experiments.category_discovery.cd_src.joint_loader import CategoryDiscoveryJointLoader
+from experiments.category_discovery.cd_src.cd_losses import CategoryDiscoveryLoss
+from experiments.category_discovery.cd_src.cd_model_builder import build_cd_model
+from experiments.category_discovery.cd_src.cd_trainer import CategoryDiscoveryTrainer, seed_all
+
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+@hydra.main(config_path=str(PROJECT_ROOT / "config"), config_name="config.yaml", version_base="1.3")
+def main(cfg: DictConfig):
+    cfg.stage_name = "category_discovery"
+
+    # Remove all default loguru handlers and re-add INFO level only
+    logger.remove()
+    logger.add(sys.stdout, level="INFO")
+
+    # Experiment Setup
+    space = Space(cfg.space.name)
+    stage_name = cfg.stage_name
+    # Setup Logging
+    os.makedirs(cfg.logs_path, exist_ok=True)
+    log_path = os.path.join(cfg.logs_path, "runtime.log")
+
+    # Remove default handler if necessary and add file logger
+    logger.add(log_path, rotation="500 MB", backtrace=True, diagnose=True, level="INFO")
+    
+    seed_all(cfg.seed)
+
+    logger.info(f"🚀 Category-Discovery Experiment: {cfg.experiment}")
+    logger.info(f" Stage: {stage_name} | Space: {space.value}")   
+    
+    # Augmentations
+    # NormalAugmentations for labeled data
+    cfg_aug = OmegaConf.load("config/augmentations/normal.yaml")
+    cfg_aug.update({"data":{"image_size": cfg.data.image_size}}) # inject image_size
+
+    aug_params = cfg_aug.parameters
+    train_aug_labeled =  NormalAugmentations(**aug_params, two_views=False)
+    
+    # OCTHeavyAugmentations for unlabeled data
+    cfg_aug = OmegaConf.load("config/augmentations/oct_heavy.yaml")
+    cfg_aug.update({"data":{"image_size": cfg.data.image_size}}) # inject image_size
+
+    aug_params = cfg_aug.parameters
+    train_aug_unlabeled =  OCTHeavyAugmentations(**aug_params, two_views=True)   
+
+    test_aug = TestTransform(image_size=cfg.data.image_size, two_views=False)
+
+
+    # Data Loaders
+    labeled_loader = NineClassesDatasetLoader(
+            batch_size=cfg.data.batch_size,
+            num_workers=cfg.data.num_workers,
+            pin_memory=cfg.data.pin_memory,
+            train_transform=train_aug_labeled,
+            test_transform=test_aug,
+        )
+    
+    unlabeled_loader = KermanyDatasetLoader(
+            batch_size=cfg.data.batch_size,
+            num_workers=cfg.data.num_workers,
+            pin_memory=cfg.data.pin_memory,
+            train_transform=train_aug_unlabeled,
+            test_transform=test_aug,
+        )
+    
+    # build loaders   
+    cd_loader = CategoryDiscoveryJointLoader(
+        labeled_loader=labeled_loader,
+        unlabeled_loader=unlabeled_loader,
+    )
+
+    joint_train_loader = cd_loader.build_joint_train_loader()
+    # Evaluation uses the combined single-stream loader
+    eval_loader = cd_loader.build_joint_test_loader()
+
+    # Model
+    num_classes = NineClassesLabel.num_classes() # num_classes are only for the classification head trained in labeled data (OPTIMA 9C)
+    model = build_cd_model(cfg, num_classes=num_classes)
+
+    # Loss and Optimizer
+    loss_fn = CategoryDiscoveryLoss(space=space,
+        curvature=getattr(cfg.space, "curvature", 0.0),
+        thau=getattr(cfg.space, "thau", 0.1),
+        lambda_sup=float(1.0 - cfg.loss.lambda_factor),
+        lambda_unsup=cfg.loss.lambda_factor,
+        regularization=cfg.optimizer.regularization
+        )
+
+    optimizer = torch.optim.AdamW(
+            model.parameters(), 
+            lr=cfg.optimizer.lr, 
+            weight_decay=cfg.optimizer.weight_decay
+        )
+
+    # Training
+    trainer = CategoryDiscoveryTrainer(
+        cfg=cfg,
+        model=model,
+        loss_fn=loss_fn,
+        optimizer=optimizer,
+        joint_train_loader=joint_train_loader,
+        eval_loader=eval_loader,
+    )
+
+    trainer.fit()
+
+if __name__ == "__main__":
+    main()

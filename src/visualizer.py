@@ -5,9 +5,10 @@ from typing import Optional, Dict
 from pathlib import Path
 from loguru import logger
 
-import matplotlib.pyplot as plt
 import seaborn as sns
 import pandas as pd
+import matplotlib.pyplot as plt
+
 from sklearn.metrics import confusion_matrix
 import umap
 

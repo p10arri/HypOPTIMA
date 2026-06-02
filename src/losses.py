@@ -26,7 +26,7 @@ def get_loss(cfg, training_mode: TrainingMode) -> nn.Module:
         base_params = {"space": space, "curvature": curvature, "thau": thau}
         reg_map = {
             "covariance": (PairwiseCELossRegularized, {"lambda_cov": 0.05}),
-            "gw": (PairwiseCELossRegularizedGW, {"lambda_cov": 0.05, "lambda_gw": 0.1})
+            "gw": (PairwiseCELossRegularizedGW, {"lambda_gw": 0.5})
         }
         if not reg_type:
             logger.info(f"Using PairwiseCELoss for {space.value} space")
@@ -42,9 +42,9 @@ def get_loss(cfg, training_mode: TrainingMode) -> nn.Module:
             f"Supported types: {list(reg_map.keys())}"
         )
         
-    elif training_mode == TrainingMode.SIMSIAM:
-        logger.info(f"Using SimSiam Negative Similarity Loss for {space.value}")
-        return ProjectorSimSiamLoss(space=space, curvature=curvature, thau=thau)
+    # elif training_mode == TrainingMode.SIMSIAM:
+    #     logger.info(f"Using SimSiam Negative Similarity Loss for {space.value}")
+    #     return ProjectorSimSiamLoss(space=space, curvature=curvature, thau=thau)
 
     raise NotImplementedError(f"Training mode '{training_mode}' is not implemented in get_loss.")
 
@@ -168,12 +168,12 @@ class PairwiseCELossRegularized(PairwiseCELoss):
         
         return total_loss, stats
 
-class PairwiseCELossRegularizedGW(PairwiseCELossRegularized): 
+class PairwiseCELossRegularizedGW(PairwiseCELoss): 
     """
-    Contrastive Loss + Covariance + Gromov-wasserstein Regularization (only on Hyperbolic space) geometry aware.
+    Contrastive Loss + Gromov-wasserstein Regularization (only on Hyperbolic space) geometry aware.
     """
-    def __init__(self, space: Space, thau: float = 0.1, curvature: float = 1.0, lambda_cov: float = 0.05, lambda_gw: float = 0.1):
-        super().__init__(space, thau, curvature, lambda_cov)
+    def __init__(self, space: Space, thau: float = 0.1, curvature: float = 1.0, lambda_gw: float = 0.1):
+        super().__init__(space, thau, curvature)
         self.lambda_gw = lambda_gw
 
     def compute_gw_loss(self, z_e: torch.Tensor, z_h: torch.Tensor) -> torch.Tensor:
@@ -191,10 +191,6 @@ class PairwiseCELossRegularizedGW(PairwiseCELossRegularized):
         else:
             dist_h = torch.cdist(z_h, z_h, p=2)
         
-        # Normalize distance matrices
-        dist_e = dist_e / (dist_e.max() + 1e-8)
-        dist_h = dist_h / (dist_h.max() + 1e-8)
-        
         # GW Loss: Mean Squared Error between distance distributions
         gw_loss = F.mse_loss(dist_e, dist_h)
         
@@ -208,9 +204,8 @@ class PairwiseCELossRegularizedGW(PairwiseCELossRegularized):
             z_x: Hyperbolic embeddings of view 1
             z_y: Hyperbolic embeddings of view 2
         """
-
-        # Pairwise Covariance Loss from the parent class
-        total_loss, stats = super().forward(z_x, z_y)
+        # Pairwise Contrastive Loss
+        ce_loss, stats = super().forward(z_x, z_y)
         
         # Compute GW Regularization for both views
         gw_loss_x = self.compute_gw_loss(f_x, z_x)
@@ -218,49 +213,50 @@ class PairwiseCELossRegularizedGW(PairwiseCELossRegularized):
         gw_loss = (gw_loss_x + gw_loss_y) / 2
         
         # Final weighted objective
-        final_loss = total_loss + self.lambda_gw * gw_loss
+        final_loss = ce_loss + self.lambda_gw * gw_loss
         
         # Update statistics
         stats.update({
+            "loss/ce": ce_loss.item(),
             "loss/gw": gw_loss.item(),
             "loss/total_reg_wg": final_loss.item()
             })
-        return total_loss, stats
+        return final_loss, stats
     
-class ProjectorSimSiamLoss(nn.Module):
-    """
-    SimSiam loss adapted to project embeddings onto specific manifolds.
-    """
-    def __init__(self, space: Space, curvature: float = 1.0, thau: float = 0.1):
-        super().__init__()
-        self.space = space
-        self.thau = thau
+# class ProjectorSimSiamLoss(nn.Module):
+#     """
+#     SimSiam loss adapted to project embeddings onto specific manifolds.
+#     """
+#     def __init__(self, space: Space, curvature: float = 1.0, thau: float = 0.1):
+#         super().__init__()
+#         self.space = space
+#         self.thau = thau
         
-        if self.space == Space.HYPERBOLIC:
-            self.manifold = PoincareBall(c=curvature)
-        else:
-            self.manifold = None
+#         if self.space == Space.HYPERBOLIC:
+#             self.manifold = PoincareBall(c=curvature)
+#         else:
+#             self.manifold = None
 
-    def d_func(self, x: torch.Tensor, y: torch.Tensor):
-        if self.manifold:
-            # Minimize distance on the manifold
-            return self.manifold.dist(x, y) / self.thau
-        else:
-            # Standard Negative Cosine Similarity
-            p_norm = F.normalize(x, dim=-1)
-            z_norm = F.normalize(y, dim=-1)
-            return -(p_norm * z_norm).sum(dim=-1)
+#     def d_func(self, x: torch.Tensor, y: torch.Tensor):
+#         if self.manifold:
+#             # Minimize distance on the manifold
+#             return self.manifold.dist(x, y) / self.thau
+#         else:
+#             # Standard Negative Cosine Similarity
+#             p_norm = F.normalize(x, dim=-1)
+#             z_norm = F.normalize(y, dim=-1)
+#             return -(p_norm * z_norm).sum(dim=-1)
     
-    def forward(self, p1: torch.Tensor, z1: torch.Tensor, p2: torch.Tensor, z2: torch.Tensor) -> Tuple[torch.Tensor, Dict[str, float]]:
-        # Symmetrized loss with stop-gradient (detach) on z
-        loss = (self.d_func(p1, z2.detach()).mean() + self.d_func(p2, z1.detach()).mean()) * 0.5
+#     def forward(self, p1: torch.Tensor, z1: torch.Tensor, p2: torch.Tensor, z2: torch.Tensor) -> Tuple[torch.Tensor, Dict[str, float]]:
+#         # Symmetrized loss with stop-gradient (detach) on z
+#         loss = (self.d_func(p1, z2.detach()).mean() + self.d_func(p2, z1.detach()).mean()) * 0.5
         
-        stats = {
-            "dist/mean": loss.item() * self.thau,
-            "p/norm_mean": torch.norm(p1, dim=-1).mean().item()
-        }
+#         stats = {
+#             "dist/mean": loss.item() * self.thau,
+#             "p/norm_mean": torch.norm(p1, dim=-1).mean().item()
+#         }
 
-        return loss, stats
+#         return loss, stats
 
 class CrossEntropyLoss(nn.Module):
     def __init__(self):

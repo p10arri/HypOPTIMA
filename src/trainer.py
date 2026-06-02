@@ -143,10 +143,7 @@ class Trainer:
         if isinstance(batch, torch.Tensor):
             return batch.to(self.device)
         elif isinstance(batch, dict):
-            return {k: self._move_batch_to_device(v) for k, v in batch.items()}
-        # elif isinstance(batch, (list, tuple)): #two_views
-        #     return [self._move_batch_to_device(v) for v in batch]
-        
+            return {k: self._move_batch_to_device(v) for k, v in batch.items()}       
         elif isinstance(batch, list): #two_views and volumes
             return [self._move_batch_to_device(v) for v in batch]
 

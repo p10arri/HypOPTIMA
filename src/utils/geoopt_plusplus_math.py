@@ -2191,7 +2191,6 @@ def _dist2plane_matmul(
 
 ## Hyperbolic Covariance integration
 # Code based in paper: Hyperbolic Covariance and its Applications in Independence Test
-
 def _as_k(x: torch.Tensor, k: float | torch.Tensor) -> torch.Tensor:
     if isinstance(k, torch.Tensor):
         return k.to(dtype=x.dtype, device=x.device)

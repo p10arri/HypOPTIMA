@@ -71,7 +71,7 @@ class ZScoreNormalize:
         std = x.std(dim=(1, 2), keepdim=True)
         return (x - mean) / (std + self.eps)
     
-# NOTE: normalize_mean or normalize_std parameters are integrated but not implemented.Class ZScoreNormalize used instead. Kept for consistency with GridSearch experiments.
+# NOTE: normalize_mean or normalize_std parameters are kept but not used.Class ZScoreNormalize used instead. Kept for consistency with GridSearch experiments.
 
 class OCTNormalAugmentations(object):
     def __init__(self, 
