@@ -10,7 +10,7 @@ import geoopt
 
 from src.data.augmentations import  NormalAugmentations, OCTHeavyAugmentations, TestTransform
 from src.data.dataset_builder import NineClassesDatasetLoader
-from src.utils.enums import Space, NineClassesLabel, KermanyLabel
+from src.utils.enums import Space, UnifiedLabelMap
 
 from experiments.category_discovery.cd_src.kermany_dataset_builder import KermanyDatasetLoader
 from experiments.category_discovery.cd_src.joint_loader_v1 import OCTCategoryDiscoveryLoader
@@ -69,7 +69,7 @@ def main(cfg: DictConfig):
             batch_size=cfg.data.batch_size,
             num_workers=cfg.data.num_workers,
             pin_memory=cfg.data.pin_memory,
-            train_transform=train_aug_unlabeled, # unlabeled gets heavy transforms
+            train_transform=None, # raw
             test_transform=test_aug,
         )
     
@@ -77,7 +77,7 @@ def main(cfg: DictConfig):
             batch_size=cfg.data.batch_size,
             num_workers=cfg.data.num_workers,
             pin_memory=cfg.data.pin_memory,
-            train_transform=train_aug_labeled, # labeled gets normal transforms
+            train_transform=None, # raw
             test_transform=test_aug,
         )
     
@@ -85,6 +85,9 @@ def main(cfg: DictConfig):
     cd_loader = OCTCategoryDiscoveryLoader(
         nineclasses_builder=nineclasses_loader,
         kermany_builder=kermany_loader,
+        train_transform_labeled=train_aug_labeled,     # 1 view normal
+        train_transform_unlabeled=train_aug_unlabeled, # 2 views heavy
+        test_transform=test_aug,                       # Eval validation
         seed=cfg.seed
     )
 
@@ -93,7 +96,7 @@ def main(cfg: DictConfig):
     eval_loader = cd_loader.build_joint_test_loader()
 
     # Model
-    num_classes = KermanyLabel.num_classes() - 1  # num_classes are only for the classification head trained in labeled data (Kermany-kermany.cnv)
+    num_classes = UnifiedLabelMap.num_classes()   # num_classes are only for the classification head trained in labeled data (Kermany-kermany.cnv)
     model = build_cd_model(cfg, num_classes=num_classes)
 
     # Loss and Optimizer
