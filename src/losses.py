@@ -26,7 +26,7 @@ def get_loss(cfg, training_mode: TrainingMode) -> nn.Module:
         base_params = {"space": space, "curvature": curvature, "thau": thau}
         reg_map = {
             "covariance": (PairwiseCELossRegularized, {"lambda_cov": 0.05}),
-            "gw": (PairwiseCELossRegularizedGW, {"lambda_cov": 0.05, "lambda_gw": 0.5})
+            "gw": (PairwiseCELossRegularizedGW, {"lambda_gw": 0.5})
         }
         if not reg_type:
             logger.info(f"Using PairwiseCELoss for {space.value} space")
@@ -172,8 +172,8 @@ class PairwiseCELossRegularizedGW(PairwiseCELoss):
     """
     Contrastive Loss + Gromov-wasserstein Regularization (only on Hyperbolic space) geometry aware.
     """
-    def __init__(self, space: Space, thau: float = 0.1, curvature: float = 1.0, lambda_cov: float = 0.05, lambda_gw: float = 0.1):
-        super().__init__(space, thau, curvature, lambda_cov)
+    def __init__(self, space: Space, thau: float = 0.1, curvature: float = 1.0, lambda_gw: float = 0.1):
+        super().__init__(space, thau, curvature)
         self.lambda_gw = lambda_gw
 
     def compute_gw_loss(self, z_e: torch.Tensor, z_h: torch.Tensor) -> torch.Tensor:
