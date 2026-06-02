@@ -10,10 +10,10 @@ import geoopt
 
 from src.data.augmentations import  NormalAugmentations, OCTHeavyAugmentations, TestTransform
 from src.data.dataset_builder import NineClassesDatasetLoader
-from src.utils.enums import Space, NineClassesLabel
+from src.utils.enums import Space, NineClassesLabel, KermanyLabel
 
 from experiments.category_discovery.cd_src.kermany_dataset_builder import KermanyDatasetLoader
-from experiments.category_discovery.cd_src.joint_loader import CategoryDiscoveryJointLoader
+from experiments.category_discovery.cd_src.joint_loader_v1 import OCTCategoryDiscoveryLoader
 from experiments.category_discovery.cd_src.cd_losses import CategoryDiscoveryLoss
 from experiments.category_discovery.cd_src.cd_model_builder import build_cd_model
 from experiments.category_discovery.cd_src.cd_trainer import CategoryDiscoveryTrainer, seed_all
@@ -65,26 +65,27 @@ def main(cfg: DictConfig):
 
 
     # Data Loaders
-    labeled_loader = NineClassesDatasetLoader(
+    nineclasses_loader = NineClassesDatasetLoader(
             batch_size=cfg.data.batch_size,
             num_workers=cfg.data.num_workers,
             pin_memory=cfg.data.pin_memory,
-            train_transform=train_aug_labeled,
+            train_transform=train_aug_unlabeled, # unlabeled gets heavy transforms
             test_transform=test_aug,
         )
     
-    unlabeled_loader = KermanyDatasetLoader(
+    kermany_loader = KermanyDatasetLoader(
             batch_size=cfg.data.batch_size,
             num_workers=cfg.data.num_workers,
             pin_memory=cfg.data.pin_memory,
-            train_transform=train_aug_unlabeled,
+            train_transform=train_aug_labeled, # labeled gets normal transforms
             test_transform=test_aug,
         )
     
     # build loaders   
-    cd_loader = CategoryDiscoveryJointLoader(
-        labeled_loader=labeled_loader,
-        unlabeled_loader=unlabeled_loader,
+    cd_loader = OCTCategoryDiscoveryLoader(
+        nineclasses_builder=nineclasses_loader,
+        kermany_builder=kermany_loader,
+        seed=cfg.seed
     )
 
     joint_train_loader = cd_loader.build_joint_train_loader()
@@ -92,7 +93,7 @@ def main(cfg: DictConfig):
     eval_loader = cd_loader.build_joint_test_loader()
 
     # Model
-    num_classes = NineClassesLabel.num_classes() # num_classes are only for the classification head trained in labeled data (OPTIMA 9C)
+    num_classes = KermanyLabel.num_classes() - 1  # num_classes are only for the classification head trained in labeled data (Kermany-kermany.cnv)
     model = build_cd_model(cfg, num_classes=num_classes)
 
     # Loss and Optimizer

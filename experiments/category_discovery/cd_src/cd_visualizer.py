@@ -7,24 +7,20 @@ import matplotlib.pyplot as plt
 from sklearn.metrics import confusion_matrix
 from scipy.optimize import linear_sum_assignment
 
-from src.utils.enums import Space, NineClassesLabel, KermanyLabel
-from src.visualizer import Visualizer, ModelWrapper, GradCAMVisualizer
+from src.utils.enums import Space, NineClassesLabel, KermanyLabel, UnifiedLabelMap
+from src.visualizer import Visualizer
 
 class CategoryDiscoveryVisualizer(Visualizer):
     def __init__(self, space: Space, num_known_classes: int = 9, **kwargs):
         super().__init__(space=space, **kwargs)
         self.num_known_classes = num_known_classes
-        
-        # Combined label mapping
-        self.known_names = [c.name.upper() for c in NineClassesLabel]
-        self.novel_names = [f"{c.name.upper()}_NEW" for c in KermanyLabel]
-        self.combined_class_names = self.known_names + self.novel_names
+        self.combined_class_names = UnifiedLabelMap.get_all_names()
 
         self.source_markers = {"Labeled": "o", "Unlabeled": "X"}
 
         unique_groups = [
-            "AMD", "CNV", "DME", "DME_NEW", "HEALTHY", "HEALTHY_NEW", 
-            "RVO", "STARGARDT", "DRUSEN_NEW", "CNV_NEW"
+            "AMD", "CNV", "DME", "iAMD", "DME_NEW", "HEALTHY", "HEALTHY_NEW", 
+            "RVO", "STARGARDT", "iAMD_NEW", "CNV_NEW"
         ]
         tab10_colors = sns.color_palette("tab10", len(unique_groups))
         self.custom_palette = {group: color for group, color in zip(unique_groups, tab10_colors)}

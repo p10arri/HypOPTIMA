@@ -131,13 +131,11 @@ class KermanyLabel(Enum):
         return [cls[name.upper()].value for name in names]
     
 
-class UnionLabelMap:
-    # NOTE: KermanyLabel.CNV is the disease space containing CNV1; CNV2 and CNV3; but these three do not comprehend the whole disease space.
-
+class UnifiedLabelMap:
     @classmethod
-    def get_label_group_lookup(cls) -> Dict[int, int]:
+    def get_label_mapping(cls) -> Dict[int, int]:
         """
-        Total clusters (K) = 11
+        Total clusters (K) = 10
         """
         lookup = {}
         
@@ -149,23 +147,32 @@ class UnionLabelMap:
         lookup[10] = 3   # Kermany.DME -> mapped to NineClassesLabel.DME
         lookup[12] = 5   # Kermany.NORMAL -> mapped to NineClassesLabel.HEALTHY 
         lookup[9] = 9    # Kermany.CNV -> unique
-        lookup[11] = 10  # Kermany.DRUSEN -> unique 
+        lookup[11] = 6  # Kermany.DRUSEN -> mapped to NineClassesLabel.iAMD  
         
         return lookup
 
     @classmethod
-    def get_uncollapsed_names(cls) -> Dict[int, str]:
+    def get_label_name_map(cls) -> Dict[int, str]:
         name_map = {c.value: c.name for c in NineClassesLabel}
-        
-        name_map[9] = "CNV_NEW"
-        name_map[10] = "DRUSEN_NEW"
-
+        name_map[9] = "CNV"
         return name_map
     
     @classmethod
     def num_classes(cls) -> int:
-        return 11
+        return 10 # NineClassesLabel + Kermany.CNV
     
+    @classmethod
+    def get_mapped_label(cls, label: int) -> int:
+        mapping = cls.get_label_mapping()
+        return mapping.get(label, label)
+    
+    @classmethod
+    def get_label_name(cls, label: int) -> str:
+        mapped_label = cls.get_mapped_label(label)
+        name_map = cls.get_label_name_map()
+        
+        # Fallback to 'UNKNOWN' label 
+        return name_map.get(mapped_label, f"UNKNOWN_LABEL_{mapped_label}")
 
 
 

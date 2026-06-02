@@ -18,7 +18,7 @@ import wandb
 
 from experiments.category_discovery.cd_src.cd_losses import CategoryDiscoveryLoss
 from experiments.category_discovery.cd_src.cd_evaluator import CategoryDiscoveryEvaluator
-from src.utils.enums import Space, NineClassesLabel, KermanyLabel, UnionLabelMap
+from src.utils.enums import Space, NineClassesLabel, KermanyLabel, UnifiedLabelMap
 
 def seed_all(seed: int):
     np.random.seed(seed)
@@ -94,9 +94,8 @@ class CategoryDiscoveryTrainer:
         if self.wandb:
             self._setup_wandb()
 
-        # Union of labels: NineClassesLabel (9) +  KermanyLabel(2). KermanyLabel.CNV and KermanyLabel.DRUSEN are the only new classes to discover
-        # NOTE: KermanyLabel.CNV is the disease space containing CNV1; CNV2 and CNV3; but these three do not comprehend the whole disease space.
-        self.num_total_classes = UnionLabelMap.num_classes()
+        # Union of labels
+        self.num_total_classes = UnifiedLabelMap.num_classes()
         
         self.evaluator = CategoryDiscoveryEvaluator(
             device=self.device,

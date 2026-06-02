@@ -11,8 +11,8 @@ from scipy.optimize import linear_sum_assignment
 from loguru import logger
 from sklearn.metrics import accuracy_score, f1_score, confusion_matrix, balanced_accuracy_score
 
-from src.utils.enums import Space, UnionLabelMap
-from experiments.category_discovery.cd_src.kmeans import GeometricKMeans
+from src.utils.enums import Space, UnifiedLabelMap
+from experiments.category_discovery.cd_src.kmeans_v1 import GeometricKMeans
 
 class CategoryDiscoveryEvaluator:
     def __init__(
@@ -28,7 +28,7 @@ class CategoryDiscoveryEvaluator:
         self.num_total_classes = num_total_classes
         self.space = space
         self.curvature = curvature
-        self.semantic_map = UnionLabelMap.get_label_group_lookup()
+        self.semantic_map = UnifiedLabelMap.get_label_mapping()
 
     @torch.no_grad()
     def run(self, model: nn.Module, loader: DataLoader) -> Dict[str, Any]:
@@ -47,21 +47,18 @@ class CategoryDiscoveryEvaluator:
         all_embs, all_targets = [], []
 
         for batch in loader:
-            if isinstance(batch, (list, tuple)):
-                x, targets = batch[0], batch[1]
+            # Batch already stripped from "labeled" and "unlabeled" key
+            if "img" in batch and "label" in batch:
+                x = batch["img"]
+                targets = batch["label"]
+                
+            # Fallback: training unpacking mode
+            elif "unlabeled" in batch:
+                x = batch["unlabeled"]["img"]
+                targets = batch["unlabeled"]["label"]
             else:
-                if "img" in batch and "label" in batch:
-                    x = batch["img"]
-                    targets = batch["label"]
-                elif "unlabeled" in batch:
-                    x = batch["unlabeled"]["img"]
-                    targets = batch["unlabeled"]["label"]
-                else:
-                    x = batch["labeled"]["img"]
-                    targets = batch["labeled"]["label"]
-
-            if isinstance(x, list):
-                x = x[0]
+                x = batch["labeled"]["img"]
+                targets = batch["labeled"]["label"]
             
             x = x.to(self.device)
             out = model(x)
@@ -84,27 +81,13 @@ class CategoryDiscoveryEvaluator:
         D = self.num_total_classes
         w = np.zeros((D, D), dtype=np.int64)
         for i in range(y_pred.size):
-            w[y_pred[i], y_true[i]] += 1
+            # Avoid IndexError by clipping bounds on unseen cluster labels
+            pred_idx = min(y_pred[i], D - 1)
+            true_idx = min(y_true[i], D - 1)
+            w[pred_idx, true_idx] += 1
         row_ind, col_ind = linear_sum_assignment(w.max() - w)
         return {row: col for row, col in zip(row_ind, col_ind)}
     
-    def _cluster_acc(self, y_true: np.ndarray, y_pred: np.ndarray) -> float:
-        if y_true.size == 0:
-            return 0.0
-        y_true = y_true.astype(np.int64)
-        y_pred = y_pred.astype(np.int64)
-        
-        # Cost matrix
-        D = self.num_total_classes
-        w = np.zeros((D, D), dtype=np.int64)
-        for i in range(y_pred.size):
-            w[y_pred[i], y_true[i]] += 1
-
-        # linear_sum_assignment finds the minimum cost. 
-        row_ind, col_ind = linear_sum_assignment(w.max() - w) # maximize weights by (max - w).
-        
-        return sum([w[row_ind[i], col_ind[i]] for i in range(len(row_ind))]) / y_pred.size
-
     def evaluate_open_set_proximity(self, embs: np.ndarray, targets: np.ndarray) -> Dict[str, Any]:
         """
         Forces clustering into only the KNOWN categories (K=9).
@@ -120,6 +103,7 @@ class CategoryDiscoveryEvaluator:
             n_clusters=self.num_known_classes + 1,
             curvature=self.curvature,
             max_iter=100,
+            device=self.device
         )
         kmeans.fit(embs)
         y_pred = kmeans.labels_
@@ -149,7 +133,7 @@ class CategoryDiscoveryEvaluator:
         
         semantic_targets = targets
         # Map targets to union evaluation space (K=11) if expected number of classes 11
-        if self.num_total_classes == UnionLabelMap.num_classes():
+        if self.num_total_classes == UnifiedLabelMap.num_classes():
             semantic_targets = np.array([self.semantic_map.get(t, t) for t in targets])
 
         kmeans = GeometricKMeans(
@@ -157,6 +141,7 @@ class CategoryDiscoveryEvaluator:
             n_clusters=self.num_total_classes,
             curvature=self.curvature,
             max_iter=100,
+            device=self.device
         )
         kmeans.fit(embs)
         y_pred = kmeans.labels_
