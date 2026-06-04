@@ -100,20 +100,36 @@ def main(cfg: DictConfig):
     model = build_cd_model(cfg, num_classes=num_classes)
 
     # Loss and Optimizer
-    loss_fn = CategoryDiscoveryLoss(space=space,
+    loss_fn = CategoryDiscoveryLoss(
+        space=space,
         curvature=getattr(cfg.space, "curvature", 0.0),
         thau=getattr(cfg.space, "thau", 0.1),
+        n_epochs=int(cfg.trainer.epochs),
         lambda_sup=float(1.0 - cfg.loss.lambda_factor),
         lambda_unsup=cfg.loss.lambda_factor,
-        regularization=cfg.optimizer.regularization
-        )
+        memax_weight=getattr(cfg.loss, "memax_weight", 2.0),
+        warmup_teacher_temp=getattr(cfg.loss, "warmup_teacher_temp", 0.07),
+        teacher_temp=getattr(cfg.loss, "teacher_temp", 0.04),
+        warmup_teacher_temp_epochs=getattr(cfg.loss, "warmup_teacher_temp_epochs", 30),
+        student_temp=getattr(cfg.loss, "student_temp", 0.1),
+        regularization=cfg.optimizer.regularization,
+    )
 
-    optimizer = torch.optim.AdamW(
-            model.parameters(), 
-            lr=cfg.optimizer.lr, 
-            weight_decay=cfg.optimizer.weight_decay
-        )
 
+    if getattr(cfg.optimizer, "riemannian", False):
+        optimizer = geoopt.optim.RiemannianAdam( 
+            model.parameters(),
+            lr=cfg.optimizer.lr,
+            weight_decay=0.0,
+            stabilize=10
+        )
+    else:
+        optimizer = torch.optim.AdamW(
+                model.parameters(), 
+                lr=cfg.optimizer.lr, 
+                weight_decay=cfg.optimizer.weight_decay
+            )
+    
     # Training
     trainer = CategoryDiscoveryTrainer(
         cfg=cfg,

@@ -9,10 +9,10 @@ from torch.utils.data import DataLoader
 
 from scipy.optimize import linear_sum_assignment
 from loguru import logger
-from sklearn.metrics import accuracy_score, f1_score, confusion_matrix, balanced_accuracy_score
+from sklearn.metrics import f1_score, balanced_accuracy_score
 
 from src.utils.enums import Space, UnifiedLabelMap
-from experiments.category_discovery.cd_src.kmeans_v1 import GeometricKMeans
+from experiments.category_discovery.cd_src.kmeans import GeometricKMeans
 
 class CategoryDiscoveryEvaluator:
     def __init__(
@@ -33,18 +33,58 @@ class CategoryDiscoveryEvaluator:
     @torch.no_grad()
     def run(self, model: nn.Module, loader: DataLoader) -> Dict[str, Any]:
         model.eval()
-        all_embs, all_targets, all_sources = self._collect_results(model, loader)
-        diagnostics = self._evaluate_all_metrics(all_embs, all_targets, all_sources)
+        all_embs, all_logits, all_targets, all_sources = self._collect_results(model, loader)
 
-        return diagnostics
+        # embedding-space evaluation (geometry-aware KMeans)
+        emb_results = self._evaluate_cluster_metrics(
+            features=all_embs,
+            targets=all_targets,
+            sources=all_sources,
+            use_geometric_kmeans=True,
+            tag="emb",
+        )
+
+        # logit-space evaluation (argmax = nearest learned prototype)
+        logit_results = self._evaluate_cluster_metrics(
+            features=all_logits,
+            targets=all_targets,
+            sources=all_sources,
+            use_geometric_kmeans=False,
+            tag="logit",
+        )
+
+        # Primary score  from the logit (argmax) 
+        results = {}
+        results.update(logit_results["metrics"])
+        results.update({
+            f"emb/{k}": v
+            for k, v in emb_results["metrics"].items()
+        })
+
+        results["raw"] = {
+            "embeddings":           all_embs,
+            "logits":               all_logits,
+            "labels":               all_targets,
+            "sources":              all_sources,
+            # logit branch
+            "predictions":          logit_results["y_pred"],
+            "centroid_labels":      logit_results["centroid_labels"],
+            "centroids":            None,   # no KMeans centroids; visualizer recomputes from embs
+            # embedding branch
+            "emb_predictions":      emb_results["y_pred"],
+            "emb_centroid_labels":  emb_results["centroid_labels"],
+            "emb_centroids":        emb_results["centroids"],
+        }
+
+        return results
 
     @torch.no_grad()
     def evaluate_full_diagnostics(self, model: nn.Module, dataloader: DataLoader) -> Dict[str, Any]:
         return self.run(model, dataloader)
 
-    def _collect_results(self, model: nn.Module, loader: DataLoader) -> Tuple[torch.Tensor, torch.Tensor]:
+    def _collect_results(self, model, loader) -> Tuple[np.ndarray, np.ndarray, np.ndarray, List[str]]:
         model.eval()
-        all_embs, all_targets, all_sources = [], [], []
+        all_embs, all_logits, all_targets, all_sources = [], [], [], []
 
         for batch in loader:
             # Batch already stripped from "labeled" and "unlabeled" key
@@ -69,19 +109,25 @@ class CategoryDiscoveryEvaluator:
             # HypCD authors use the feature backbone output (Euclidean) for KMeans
             # use geometric aware embeddings
             all_embs.append(out["embeddings"].cpu())
+            all_logits.append(out["logits"].cpu())
             all_targets.append(targets.cpu())
             all_sources.extend(sources)
 
         all_embs = torch.cat(all_embs).numpy()
+        all_logits = torch.cat(all_logits).numpy()
         all_targets = torch.cat(all_targets).numpy()
 
-        # debug
         unique_labels = np.unique(all_targets)
-        logger.debug(f"[DEBUG]: Unique labels in evaluator: {unique_labels}")  
-        
-        return all_embs, all_targets, all_sources
+        logger.debug(f"[Evaluator] unique labels: {unique_labels} | "
+                     f"logits shape: {all_logits.shape} | "
+                     f"embeddings shape: {all_embs.shape}")
 
-    def _get_global_hungarian_mapping(self, y_true: np.ndarray, y_pred: np.ndarray) -> Dict[int, int]:
+        return all_embs, all_logits, all_targets, all_sources
+
+    def _get_global_hungarian_mapping(
+            self, y_true: np.ndarray, y_pred: np.ndarray
+        ) -> Dict[int, int]:
+
         D = self.num_total_classes
         w = np.zeros((D, D), dtype=np.int64)
         for i in range(y_pred.size):
@@ -92,6 +138,92 @@ class CategoryDiscoveryEvaluator:
         row_ind, col_ind = linear_sum_assignment(w.max() - w)
         return {row: col for row, col in zip(row_ind, col_ind)}
     
+    def _evaluate_cluster_metrics(
+        self,
+        features: np.ndarray,
+        targets:  np.ndarray,
+        sources:  List[str],
+        use_geometric_kmeans: bool,
+        tag: str,
+    ) -> Dict[str, Any]:
+        """
+        Runs assignment → Hungarian matching → metrics for one feature space.
+
+        use_geometric_kmeans=True  : geometry-aware KMeans on embeddings
+        use_geometric_kmeans=False : argmax of logits — nearest learned prototype
+                                     assignment, equivalent to the
+                                     HypSimGCD reference evaluation strategy
+        """
+        semantic_targets = targets
+        if self.num_total_classes == UnifiedLabelMap.num_classes():
+            semantic_targets = np.array([self.semantic_map.get(t, t) for t in targets])
+
+        centroids = None
+
+        if use_geometric_kmeans:
+            logger.info(
+                f"[{tag}] Running geometric KMeans "
+                f"(K={self.num_total_classes}, space={self.space.value})..."
+            )
+            kmeans = GeometricKMeans(
+                space=self.space,
+                n_clusters=self.num_total_classes,
+                curvature=self.curvature,
+                max_iter=100,
+                device=self.device,
+            )
+            kmeans.fit(features)
+            y_pred = kmeans.labels_
+            centroids = (
+                kmeans.centroids.detach().cpu().numpy()
+                if hasattr(kmeans.centroids, "detach")
+                else kmeans.centroids
+            )
+        else:
+            # argmax assignment: logit_c = -dist_hyp(z, prototype_c)
+            # cluster centers trained by DistillLoss + SupCE.
+            logger.info(f"[{tag}] Running argmax assignment (nearest learned prototype)...")
+            y_pred = np.argmax(features, axis=1)
+
+        global_mapping  = self._get_global_hungarian_mapping(semantic_targets, y_pred)
+        y_matched       = np.array([global_mapping.get(p, p) for p in y_pred])
+        centroid_labels = np.array([
+            global_mapping.get(c, c) for c in range(self.num_total_classes)
+        ])
+
+        sources_np = np.array([str(s).lower() for s in sources])
+        old_mask   = sources_np == "labeled"
+        new_mask   = sources_np == "unlabeled"
+
+        acc_all = float(np.mean(y_matched == semantic_targets))
+        acc_old = float(np.mean(y_matched[old_mask] == semantic_targets[old_mask])) if np.any(old_mask) else 0.0
+        acc_new = float(np.mean(y_matched[new_mask] == semantic_targets[new_mask])) if np.any(new_mask) else 0.0
+
+        metrics = {
+            "eval/cluster_acc_all": acc_all,
+            "eval/cluster_acc_old": acc_old,
+            "eval/cluster_acc_new": acc_new,
+            "mean_accuracy":        acc_all,
+            "f1_macro_all":  float(f1_score(semantic_targets, y_matched, average="macro", zero_division=0)),
+            "f1_macro_old":  float(f1_score(semantic_targets[old_mask], y_matched[old_mask], average="macro", zero_division=0)) if np.any(old_mask) else 0.0,
+            "f1_macro_new":  float(f1_score(semantic_targets[new_mask], y_matched[new_mask], average="macro", zero_division=0)) if np.any(new_mask) else 0.0,
+            "balanced_accuracy_all": float(balanced_accuracy_score(semantic_targets, y_matched)),
+            "balanced_accuracy_old": float(balanced_accuracy_score(semantic_targets[old_mask], y_matched[old_mask])) if np.any(old_mask) else 0.0,
+            "balanced_accuracy_new": float(balanced_accuracy_score(semantic_targets[new_mask], y_matched[new_mask])) if np.any(new_mask) else 0.0,
+        }
+
+        logger.info(
+            f"[{tag}] All: {acc_all:.4f} | Old: {acc_old:.4f} | New: {acc_new:.4f}"
+        )
+
+        return {
+            "metrics":        metrics,
+            "y_pred":         y_pred,
+            "y_matched":      y_matched,
+            "centroid_labels": centroid_labels,
+            "centroids":      centroids,
+        }
+
     #####
     # NOTE: Open set not neccesary the unknown classes account for the whole class space.
     # def evaluate_open_set_proximity(self, embs: np.ndarray, targets: np.ndarray) -> Dict[str, Any]:
@@ -133,73 +265,3 @@ class CategoryDiscoveryEvaluator:
     #         "eval/open_set_proximity_acc_new": float(proximity_acc_new),
     #         "eval/open_set_proximity_acc_all": float(proximity_acc_all),
     #     }
-    
-    def _evaluate_all_metrics(self, embs: np.ndarray, targets: np.ndarray, sources: List[str]) -> Dict[str, Any]:
-        logger.info(f"Running Geometric KMeans (K={self.num_total_classes})...")
-        
-        semantic_targets = targets
-        # Map targets to union evaluation space (K=11) if expected number of classes 11
-        if self.num_total_classes == UnifiedLabelMap.num_classes():
-            semantic_targets = np.array([self.semantic_map.get(t, t) for t in targets])
-
-        kmeans = GeometricKMeans(
-            space=self.space,
-            n_clusters=self.num_total_classes,
-            curvature=self.curvature,
-            max_iter=100,
-            device=self.device
-        )
-        kmeans.fit(embs)
-        y_pred = kmeans.labels_
-
-        # GLOBAL Hungarian Mapping
-        global_mapping = self._get_global_hungarian_mapping(semantic_targets, y_pred)
-        y_matched = np.array([global_mapping.get(p, p) for p in y_pred])
-
-        # gt identifier for each centroid
-        num_centroids = kmeans.centroids.shape[0]
-        centroid_labels = np.array([global_mapping.get(c_idx, c_idx) for c_idx in range(num_centroids)])
-
-        ### NOTE: USE SOURCE TAG FOR INDEXING
-        # # classification separation masks
-        # old_mask = semantic_targets < self.num_known_classes
-        # new_mask = semantic_targets >= self.num_known_classes
-
-        sources_np = np.array([str(s).lower() for s in sources])
-    
-        old_mask = sources_np == "labeled"
-        new_mask = sources_np == "unlabeled"
-
-        # Global GCD Cluster Accuracy
-        acc_all = np.mean(y_matched == semantic_targets)
-        acc_old = np.mean(y_matched[old_mask] == semantic_targets[old_mask]) if np.any(old_mask) else 0.0
-        acc_new = np.mean(y_matched[new_mask] == semantic_targets[new_mask]) if np.any(new_mask) else 0.0
-
-        results = {
-            "eval/cluster_acc_all": float(acc_all),
-            "eval/cluster_acc_old": float(acc_old),
-            "eval/cluster_acc_new": float(acc_new),
-            "mean_accuracy": float(acc_all),
-            "f1_macro_all": float(f1_score(semantic_targets, y_matched, average="macro", zero_division=0)),
-            "f1_macro_old": float(f1_score(semantic_targets[old_mask], y_matched[old_mask], average="macro", zero_division=0)) if np.any(old_mask) else 0.0,
-            "f1_macro_new": float(f1_score(semantic_targets[new_mask], y_matched[new_mask], average="macro", zero_division=0)) if np.any(new_mask) else 0.0,
-            "balanced_accuracy_all": float(balanced_accuracy_score(semantic_targets, y_matched)),
-            "balanced_accuracy_old": float(balanced_accuracy_score(semantic_targets[old_mask], y_matched[old_mask])) if np.any(old_mask) else 0.0,
-            "balanced_accuracy_new": float(balanced_accuracy_score(semantic_targets[new_mask], y_matched[new_mask])) if np.any(new_mask) else 0.0,
-        }
-
-        logger.info(f"Results: All: {acc_all:.4f} | Old: {acc_old:.4f} | New: {acc_new:.4f}")
-        
-        # proximity_results = self.evaluate_open_set_proximity(embs, targets)
-        # results.update(proximity_results)
-        # logger.info(f"Open-Set Proximity (New): {proximity_results['eval/open_set_proximity_acc_new']:.4f}")
-
-        results["raw"] = {
-            "embeddings": embs,
-            "labels": targets,
-            "predictions": y_pred,
-            "sources": sources,
-            "centroids": kmeans.centroids if not hasattr(kmeans.centroids, "detach") else kmeans.centroids.detach().cpu().numpy(),
-            "centroid_labels": centroid_labels,
-        }
-        return results

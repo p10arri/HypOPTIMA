@@ -300,37 +300,34 @@ class CategoryDiscoveryTrainer:
             loader=self.eval_loader,
         )
 
-        score_candidates = [
-            "eval/cluster_acc_all",
-            "eval/cluster_acc_new",
-            "eval/cluster_acc_old",
-        ]
-
-        score = None
-        for k in score_candidates:
-            if k in eval_metrics:
-                score = eval_metrics[k]
-                break
-
+        # Primary score: logit/argmax branch
+        score = eval_metrics.get("eval/cluster_acc_all", None)
         if score is None:
             logger.warning("No valid evaluation score found. Defaulting to 0.0")
             score = 0.0
 
-        if self.wandb:
-            wandb_logs = {
-                "epoch": self.current_epoch,
-                "global_step": self.global_step,
-                "eval/score": score,
-            }
-            wandb_logs.update(eval_metrics)
-            wandb.log(wandb_logs)
+        # strip raw entries
+        loggable = {k: v for k, v in eval_metrics.items() if k != "raw"}
 
-        # Log the split breakdown clearly
+        if self.wandb:
+            wandb.log({
+                "epoch":       self.current_epoch,
+                "global_step": self.global_step,
+                "eval/score":  score,
+                **loggable,
+            })
+
         logger.info(
-            f"[Eval] Epoch {self.current_epoch} | "
-            f"All: {eval_metrics.get('eval/cluster_acc_all', 0):.4f} | "
-            f"Old: {eval_metrics.get('eval/cluster_acc_old', 0):.4f} | "
-            f"New: {eval_metrics.get('eval/cluster_acc_new', 0):.4f}"
+        f"[Eval | logit ] Epoch {self.current_epoch} | "
+        f"All: {eval_metrics.get('eval/cluster_acc_all', 0):.4f} | "
+        f"Old: {eval_metrics.get('eval/cluster_acc_old', 0):.4f} | "
+        f"New: {eval_metrics.get('eval/cluster_acc_new', 0):.4f}"
+        )
+        logger.info(
+            f"[Eval | emb ] Epoch {self.current_epoch} | "
+            f"All: {eval_metrics.get('emb/eval/cluster_acc_all', 0):.4f} | "
+            f"Old: {eval_metrics.get('emb/eval/cluster_acc_old', 0):.4f} | "
+            f"New: {eval_metrics.get('emb/eval/cluster_acc_new', 0):.4f}"
         )
 
         is_best = self.save_checkpoint(score)
