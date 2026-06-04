@@ -4,7 +4,7 @@ import torch
 import torch.nn as nn
 import numpy as np
 
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, Tuple, List
 from torch.utils.data import DataLoader
 
 from scipy.optimize import linear_sum_assignment
@@ -33,8 +33,8 @@ class CategoryDiscoveryEvaluator:
     @torch.no_grad()
     def run(self, model: nn.Module, loader: DataLoader) -> Dict[str, Any]:
         model.eval()
-        all_embs, all_targets = self._collect_results(model, loader)
-        diagnostics = self._evaluate_all_metrics(all_embs, all_targets)
+        all_embs, all_targets, all_sources = self._collect_results(model, loader)
+        diagnostics = self._evaluate_all_metrics(all_embs, all_targets, all_sources)
 
         return diagnostics
 
@@ -44,21 +44,24 @@ class CategoryDiscoveryEvaluator:
 
     def _collect_results(self, model: nn.Module, loader: DataLoader) -> Tuple[torch.Tensor, torch.Tensor]:
         model.eval()
-        all_embs, all_targets = [], []
+        all_embs, all_targets, all_sources = [], [], []
 
         for batch in loader:
             # Batch already stripped from "labeled" and "unlabeled" key
             if "img" in batch and "label" in batch:
                 x = batch["img"]
                 targets = batch["label"]
+                sources = batch.get("source_split", ["unknown"] * len(targets))
                 
             # Fallback: training unpacking mode
             elif "unlabeled" in batch:
                 x = batch["unlabeled"]["img"]
                 targets = batch["unlabeled"]["label"]
+                sources = batch["unlabeled"].get("source_split", ["unlabeled"] * len(targets))
             else:
                 x = batch["labeled"]["img"]
                 targets = batch["labeled"]["label"]
+                sources = batch["unlabeled"].get("source_split", ["unlabeled"] * len(targets))
             
             x = x.to(self.device)
             out = model(x)
@@ -67,7 +70,8 @@ class CategoryDiscoveryEvaluator:
             # use geometric aware embeddings
             all_embs.append(out["embeddings"].cpu())
             all_targets.append(targets.cpu())
-        
+            all_sources.extend(sources)
+
         all_embs = torch.cat(all_embs).numpy()
         all_targets = torch.cat(all_targets).numpy()
 
@@ -75,7 +79,7 @@ class CategoryDiscoveryEvaluator:
         unique_labels = np.unique(all_targets)
         logger.debug(f"[DEBUG]: Unique labels in evaluator: {unique_labels}")  
         
-        return all_embs, all_targets
+        return all_embs, all_targets, all_sources
 
     def _get_global_hungarian_mapping(self, y_true: np.ndarray, y_pred: np.ndarray) -> Dict[int, int]:
         D = self.num_total_classes
@@ -88,47 +92,49 @@ class CategoryDiscoveryEvaluator:
         row_ind, col_ind = linear_sum_assignment(w.max() - w)
         return {row: col for row, col in zip(row_ind, col_ind)}
     
-    def evaluate_open_set_proximity(self, embs: np.ndarray, targets: np.ndarray) -> Dict[str, Any]:
-        """
-        Forces clustering into only the KNOWN categories (K=9).
-        """       
-        # Map ground truth labels to known 9 classes
-        semantic_targets = np.array([self.semantic_map.get(t, t) for t in targets])
+    #####
+    # NOTE: Open set not neccesary the unknown classes account for the whole class space.
+    # def evaluate_open_set_proximity(self, embs: np.ndarray, targets: np.ndarray) -> Dict[str, Any]:
+    #     """
+    #     Forces clustering into only the KNOWN categories (K=9).
+    #     """       
+    #     # Map ground truth labels to known 9 classes
+    #     semantic_targets = np.array([self.semantic_map.get(t, t) for t in targets])
         
-        # Force everything greater than or equal to known classes to a single "Unknown" index
-        open_set_targets = np.where(semantic_targets >= self.num_known_classes, self.num_known_classes, semantic_targets)
+    #     # Force everything greater than or equal to known classes to a single "Unknown" index
+    #     open_set_targets = np.where(semantic_targets >= self.num_known_classes, self.num_known_classes, semantic_targets)
 
-        kmeans = GeometricKMeans(
-            space=self.space,
-            n_clusters=self.num_known_classes + 1,
-            curvature=self.curvature,
-            max_iter=100,
-            device=self.device
-        )
-        kmeans.fit(embs)
-        y_pred = kmeans.labels_
+    #     kmeans = GeometricKMeans(
+    #         space=self.space,
+    #         n_clusters=self.num_known_classes + 1,
+    #         curvature=self.curvature,
+    #         max_iter=100,
+    #         device=self.device
+    #     )
+    #     kmeans.fit(embs)
+    #     y_pred = kmeans.labels_
         
-        # Cost matrix for matching
-        D = self.num_known_classes +1
-        w = np.zeros((D, D), dtype=np.int64)
-        for i in range(y_pred.size):
-            if y_pred[i] < D and semantic_targets[i] < D:
-                w[y_pred[i], semantic_targets[i]] += 1
+    #     # Cost matrix for matching
+    #     D = self.num_known_classes +1
+    #     w = np.zeros((D, D), dtype=np.int64)
+    #     for i in range(y_pred.size):
+    #         if y_pred[i] < D and semantic_targets[i] < D:
+    #             w[y_pred[i], semantic_targets[i]] += 1
                 
-        row_ind, col_ind = linear_sum_assignment(w.max() - w)
-        base_mapping = {row: col for row, col in zip(row_ind, col_ind)}
-        y_matched = np.array([base_mapping.get(p, p) for p in y_pred])
+    #     row_ind, col_ind = linear_sum_assignment(w.max() - w)
+    #     base_mapping = {row: col for row, col in zip(row_ind, col_ind)}
+    #     y_matched = np.array([base_mapping.get(p, p) for p in y_pred])
         
-        new_mask = open_set_targets == self.num_known_classes
-        proximity_acc_new = np.mean(y_matched[new_mask] == open_set_targets[new_mask]) if np.any(new_mask) else 0.0
-        proximity_acc_all = np.mean(y_matched == open_set_targets)
+    #     new_mask = open_set_targets == self.num_known_classes
+    #     proximity_acc_new = np.mean(y_matched[new_mask] == open_set_targets[new_mask]) if np.any(new_mask) else 0.0
+    #     proximity_acc_all = np.mean(y_matched == open_set_targets)
         
-        return {
-            "eval/open_set_proximity_acc_new": float(proximity_acc_new),
-            "eval/open_set_proximity_acc_all": float(proximity_acc_all),
-        }
+    #     return {
+    #         "eval/open_set_proximity_acc_new": float(proximity_acc_new),
+    #         "eval/open_set_proximity_acc_all": float(proximity_acc_all),
+    #     }
     
-    def _evaluate_all_metrics(self, embs: np.ndarray, targets: np.ndarray) -> Dict[str, Any]:
+    def _evaluate_all_metrics(self, embs: np.ndarray, targets: np.ndarray, sources: List[str]) -> Dict[str, Any]:
         logger.info(f"Running Geometric KMeans (K={self.num_total_classes})...")
         
         semantic_targets = targets
@@ -150,10 +156,16 @@ class CategoryDiscoveryEvaluator:
         global_mapping = self._get_global_hungarian_mapping(semantic_targets, y_pred)
         y_matched = np.array([global_mapping.get(p, p) for p in y_pred])
 
-        # classification separation masks
-        old_mask = semantic_targets < self.num_known_classes
-        new_mask = semantic_targets >= self.num_known_classes
+        ### NOTE: USE SOURCE TAG FOR INDEXING
+        # # classification separation masks
+        # old_mask = semantic_targets < self.num_known_classes
+        # new_mask = semantic_targets >= self.num_known_classes
 
+        sources_np = np.array([str(s).lower() for s in sources])
+    
+        old_mask = sources_np == "labeled"
+        new_mask = sources_np == "unlabeled"
+        
         # Global GCD Cluster Accuracy
         acc_all = np.mean(y_matched == semantic_targets)
         acc_old = np.mean(y_matched[old_mask] == semantic_targets[old_mask]) if np.any(old_mask) else 0.0
@@ -174,13 +186,14 @@ class CategoryDiscoveryEvaluator:
 
         logger.info(f"Results: All: {acc_all:.4f} | Old: {acc_old:.4f} | New: {acc_new:.4f}")
         
-        proximity_results = self.evaluate_open_set_proximity(embs, targets)
-        results.update(proximity_results)
-        logger.info(f"Open-Set Proximity (New): {proximity_results['eval/open_set_proximity_acc_new']:.4f}")
+        # proximity_results = self.evaluate_open_set_proximity(embs, targets)
+        # results.update(proximity_results)
+        # logger.info(f"Open-Set Proximity (New): {proximity_results['eval/open_set_proximity_acc_new']:.4f}")
 
         results["raw"] = {
             "embeddings": embs,
             "labels": targets,
-            "predictions": y_pred
+            "predictions": y_pred,
+            "sources": sources,
         }
         return results

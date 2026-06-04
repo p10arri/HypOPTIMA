@@ -173,3 +173,15 @@ class UnifiedLabelMap:
         
         # Fallback to 'UNKNOWN' label 
         return name_map.get(mapped_label, f"UNKNOWN_LABEL_{mapped_label}")
+    @classmethod
+    def get_all_label_names(cls) -> List[str]:
+        name_map = cls.get_label_name_map()
+        return [name_map.get(i, f"UNKNOWN_LABEL_{i}") for i in range(cls.num_classes())]
+    @classmethod
+    def get_known_labels(cls) -> List[int]:
+        known_indices = [10,11,12]
+        return sorted(list(set(known_indices)))
+
+    @classmethod
+    def get_unknown_labels(cls) -> List[int]:
+        return list(range(cls.num_classes()))

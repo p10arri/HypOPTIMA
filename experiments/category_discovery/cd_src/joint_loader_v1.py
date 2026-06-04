@@ -1,7 +1,7 @@
 import os
 import torch
 from pathlib import Path
-from typing import Optional, Union, Callable, Tuple, Dict
+from typing import Optional, Union, Callable, Tuple, Dict, Literal
 import numpy as np
 from loguru import logger
 
@@ -48,7 +48,8 @@ class EvalDatasetWrapper(torch.utils.data.Dataset):
         return {
             "img": img,
             "label": item["label"],
-            "idx": item["idx"]
+            "idx": item["idx"],
+            "source_split": item.get("source_split", "unknown")
         }
     
 class KermanyLabelRemapper(torch.utils.data.Dataset):
@@ -96,9 +97,22 @@ class UnifiedDatasetWrapper(torch.utils.data.Dataset):
             "label_name": str(label_name).lower(),
             "patient_id": str(patient_id),
             "n_frames": int(item.get("n_frames", 1)),
-            "idx": int(item.get("idx", idx))
+            "idx": int(item.get("idx", idx)),
         }
-      
+
+class SourceTaggingDataset(torch.utils.data.Dataset):
+    def __init__(self, dataset: torch.utils.data.Dataset, source_tag: Literal["unlabeled", "labeled"]):
+        self.dataset = dataset
+        self.source_tag = source_tag
+
+    def __len__(self):
+        return len(self.dataset)
+
+    def __getitem__(self, idx):
+        item = self.dataset[idx]
+        item["source_split"] = self.source_tag
+        return item
+    
 class OCTCategoryDiscoveryLoader:
     """
     Builds data loaders for OCT Category Discovery:
@@ -180,21 +194,43 @@ class OCTCategoryDiscoveryLoader:
         nc_train, nc_val, _ = self.nineclasses_builder.build_dataloaders()
         km_train, km_val, _ = self.kermany_builder.build_dataloaders()
 
+        # 50/50 kermany split with cnv all in unlabeled
         km_train_labeled_raw, km_train_unlabeled_raw = self._partition_kermany_dataset(km_train.dataset)
+        km_val_labeled_raw, km_val_unlabeled_raw = self._partition_kermany_dataset(km_val.dataset)
 
-        km_labeled_remapped = UnifiedDatasetWrapper(KermanyLabelRemapper(km_train_labeled_raw))
-        km_unlabeled_remapped = UnifiedDatasetWrapper(KermanyLabelRemapper(km_train_unlabeled_raw))
-        nc_unlabeled_remapped = UnifiedDatasetWrapper(nc_train.dataset, default_label_name="nineclasses_unknown")
+        # Remap labels
+        km_train_labeled_remap = UnifiedDatasetWrapper(KermanyLabelRemapper(km_train_labeled_raw))
+        km_train_unlabeled_remap = UnifiedDatasetWrapper(KermanyLabelRemapper(km_train_unlabeled_raw))
+        nc_train_unlabeled_remap = UnifiedDatasetWrapper(nc_train.dataset, default_label_name="nineclasses_unknown")
+
+        km_val_labeled_remap = UnifiedDatasetWrapper(KermanyLabelRemapper(km_val_labeled_raw))
+        km_val_unlabeled_remap = UnifiedDatasetWrapper(KermanyLabelRemapper(km_val_unlabeled_raw))
+        nc_val_unlabeled_remap = UnifiedDatasetWrapper(nc_val.dataset, default_label_name="nineclasses_unknown")
 
         # Inject augmentations
         # 1 view
-        km_train_labeled_ds = AugmentationDatasetWrapper(km_labeled_remapped, self.train_transform_labeled)
+        km_train_labeled_ds = AugmentationDatasetWrapper(km_train_labeled_remap, self.train_transform_labeled)
+        km_val_labeled_ds = AugmentationDatasetWrapper(km_val_labeled_remap, self.test_transform)
         # 2 views
-        km_train_unlabeled_ds = AugmentationDatasetWrapper(km_unlabeled_remapped, self.train_transform_unlabeled)
-        nc_train_unlabeled_ds = AugmentationDatasetWrapper(nc_unlabeled_remapped, self.train_transform_unlabeled)
+        km_train_unlabeled_ds = AugmentationDatasetWrapper(km_train_unlabeled_remap, self.train_transform_unlabeled)
+        km_val_unlabeled_ds = AugmentationDatasetWrapper(km_val_unlabeled_remap, self.test_transform)
+
+        nc_train_unlabeled_ds = AugmentationDatasetWrapper(nc_train_unlabeled_remap, self.train_transform_unlabeled)
+        nc_val_unlabeled_ds = AugmentationDatasetWrapper(nc_val_unlabeled_remap, self.test_transform)
+        
+        # Inject data source
+        km_train_labeled_ds = SourceTaggingDataset(km_train_labeled_ds, "labeled")
+        km_val_labeled_ds = SourceTaggingDataset(km_val_labeled_ds, "labeled")
+
+        km_train_unlabeled_ds = SourceTaggingDataset(km_train_unlabeled_ds, "unlabeled")
+        km_val_unlabeled_ds = SourceTaggingDataset(km_val_unlabeled_ds, "unlabeled")
+        
+        nc_train_unlabeled_ds = SourceTaggingDataset(nc_train_unlabeled_ds, "unlabeled")
+        nc_val_unlabeled_ds = SourceTaggingDataset(nc_val_unlabeled_ds, "unlabeled")
 
         # Build Joint Unlabeled Dataset: 100% NineClasses + 50% Kermany Residuals
         joint_unlabeled_train_ds = ConcatDataset([nc_train_unlabeled_ds, km_train_unlabeled_ds])
+        joint_unlabeled_val_ds = ConcatDataset([nc_val_unlabeled_ds, km_val_unlabeled_ds])
 
         self.labeled_train_loader = DataLoader(
             km_train_labeled_ds,
@@ -213,10 +249,10 @@ class OCTCategoryDiscoveryLoader:
             pin_memory=self.nineclasses_builder.pin_memory,
             drop_last=True
         )
-
+        
         # Validation
         self.labeled_val_loader = DataLoader(
-            AugmentationDatasetWrapper(UnifiedDatasetWrapper(KermanyLabelRemapper(km_val.dataset)), self.test_transform),
+            km_val_labeled_ds,
             batch_size=self.kermany_builder.batch_size,
             shuffle=False,
             num_workers=self.kermany_builder.num_workers,
@@ -224,7 +260,7 @@ class OCTCategoryDiscoveryLoader:
         )
 
         self.unlabeled_val_loader = DataLoader(
-            AugmentationDatasetWrapper(UnifiedDatasetWrapper(nc_val.dataset, default_label_name="nineclasses_unknown"), self.test_transform),
+            joint_unlabeled_val_ds,
             batch_size=self.nineclasses_builder.batch_size,
             shuffle=False,
             num_workers=self.nineclasses_builder.num_workers,
@@ -312,13 +348,12 @@ if __name__ == "__main__":
     cd_loader = OCTCategoryDiscoveryLoader(
         nineclasses_builder=nineclasses_loader,
         kermany_builder=kermany_loader,
-        train_transform_labeled=train_aug_mock,      # Normal (1 view) mock
-        train_transform_unlabeled=train_aug_mock,    # Heavy (2 views) mock
-        test_transform=test_aug_mock                 # Test mock
+        train_transform_labeled=train_aug_mock,      
+        train_transform_unlabeled=train_aug_mock,    
+        test_transform=test_aug_mock                 
     )
 
     joint_train_loader = cd_loader.build_joint_train_loader()
-    
     
     labeled_ds_len = len(cd_loader.labeled_train_loader.dataset)
     unlabeled_ds_len = len(cd_loader.unlabeled_train_loader.dataset)
@@ -331,9 +366,76 @@ if __name__ == "__main__":
     logger.info(f"Joint Loader Batch Length (Max Batches): {len(joint_train_loader)}")
     logger.info("=======================")
 
-    # Sanity check batch
+    # Unique labels for Labeled dataset
+    labeled_ds = cd_loader.labeled_train_loader.dataset
+    unique_labeled_ids = set()
+    unique_labeled_names = set()
+    for i in range(len(labeled_ds)):
+        item = labeled_ds[i]
+        lbl_id = int(item["label"].item()) if isinstance(item["label"], torch.Tensor) else int(item["label"])
+        unique_labeled_ids.add(lbl_id)
+        unique_labeled_names.add(item["label_name"])
+        
+    # Unique labels for Unlabeled dataset
+    unlabeled_ds = cd_loader.unlabeled_train_loader.dataset
+    unique_unlabeled_ids = set()
+    unique_unlabeled_names = set()
+    for i in range(len(unlabeled_ds)):
+        item = unlabeled_ds[i]
+        lbl_id = int(item["label"].item()) if isinstance(item["label"], torch.Tensor) else int(item["label"])
+        unique_unlabeled_ids.add(lbl_id)
+        unique_unlabeled_names.add(item["label_name"])
+
+    logger.info(f"Unique LABELED IDs:   {sorted(list(unique_labeled_ids))}")
+    logger.info(f"Unique LABELED Names: {sorted(list(unique_labeled_names))}")
+    logger.info(f"Unique UNLABELED IDs:   {sorted(list(unique_unlabeled_ids))}")
+    logger.info(f"Unique UNLABELED Names: {sorted(list(unique_unlabeled_names))}")
+
+    # === FIXED MAIN: Display source tagging metrics in sanity check ===
     batch = next(iter(joint_train_loader))
     logger.info("=== SANITY CHECK ===")
     logger.info(f"Labeled batch keys: {list(batch['labeled'].keys())}")
     logger.info(f"Target labels: {batch['labeled']['label']}")
     logger.info(f"Target label_name: {batch['labeled']['label_name']}")
+    logger.info(f"Labeled source tags sample: {batch['labeled']['source_split'][:4]}")  # Logs list elements
+    logger.info(f"Unlabeled batch keys: {list(batch['unlabeled'].keys())}")
+    logger.info(f"Unlabeled target labels: {batch['unlabeled']['label']}")
+    logger.info(f"Unlabeled target label_name: {batch['unlabeled']['label_name']}")
+    logger.info(f"Unlabeled source tags sample: {batch['unlabeled']['source_split'][:4]}")
+
+    ## Evaluation loader
+    logger.info("============================================")
+    logger.info("=== CALCULATING UNIQUE EVALUATION LABELS ===")
+    
+    labeled_val_ds = cd_loader.labeled_val_loader.dataset
+    unique_val_labeled_ids = set()
+    unique_val_labeled_names = set()
+    for i in range(len(labeled_val_ds)):
+        item = labeled_val_ds[i]
+        lbl_id = int(item["label"].item()) if isinstance(item["label"], torch.Tensor) else int(item["label"])
+        unique_val_labeled_ids.add(lbl_id)
+        unique_val_labeled_names.add(item["label_name"])
+        
+    unlabeled_val_ds = cd_loader.unlabeled_val_loader.dataset
+    unique_val_unlabeled_ids = set()
+    unique_val_unlabeled_names = set()
+    for i in range(len(unlabeled_val_ds)):
+        item = unlabeled_val_ds[i]
+        lbl_id = int(item["label"].item()) if isinstance(item["label"], torch.Tensor) else int(item["label"])
+        unique_val_unlabeled_ids.add(lbl_id)
+        unique_val_unlabeled_names.add(item["label_name"])
+
+    logger.info(f"Unique VAL LABELED IDs:     {sorted(list(unique_val_labeled_ids))}")
+    logger.info(f"Unique VAL LABELED Names:   {sorted(list(unique_val_labeled_names))}")
+    logger.info(f"Unique VAL UNLABELED IDs:   {sorted(list(unique_val_unlabeled_ids))}")
+    logger.info(f"Unique VAL UNLABELED Names: {sorted(list(unique_val_unlabeled_names))}")
+    logger.info("============================================")
+    
+    # === FIXED MAIN: Validate tags tracking correctly across Concat Evaluation Dataset ===
+    joint_test_loader = cd_loader.build_joint_test_loader()
+    test_batch = next(iter(joint_test_loader))
+    logger.info("=== SANITY CHECK: JOINT TEST BATCH ===")
+    logger.info(f"Test batch keys: {list(test_batch.keys())}")
+    logger.info(f"Test batch labels: {test_batch['label']}")
+    logger.info(f"Test batch source splits track: {test_batch['source_split']}")
+    logger.info("======================================")

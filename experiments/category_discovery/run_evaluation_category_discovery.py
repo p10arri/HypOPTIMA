@@ -10,10 +10,10 @@ import matplotlib.pyplot as plt
 
 from src.data.augmentations import TestTransform
 from src.data.dataset_builder import NineClassesDatasetLoader
-from src.utils.enums import Space, NineClassesLabel, KermanyLabel, UnionLabelMap
+from src.utils.enums import Space, UnifiedLabelMap
 
 from experiments.category_discovery.cd_src.kermany_dataset_builder import KermanyDatasetLoader
-from experiments.category_discovery.cd_src.joint_loader import CategoryDiscoveryJointLoader
+from experiments.category_discovery.cd_src.joint_loader_v1 import OCTCategoryDiscoveryLoader
 from experiments.category_discovery.cd_src.cd_model_builder import build_cd_model
 from experiments.category_discovery.cd_src.cd_evaluator import CategoryDiscoveryEvaluator
 from experiments.category_discovery.cd_src.cd_visualizer import CategoryDiscoveryVisualizer
@@ -22,12 +22,10 @@ from experiments.category_discovery.cd_src.cd_trainer import seed_all
 # ==========================================
 # CONFIGURATION DICTIONARY
 # ==========================================
-# Keys: Display names for legends/CSV
-# Values: Path to the specific .pt file
 EXPERIMENTS_TO_EVAL = {
     "EucViT_CD": "results/EucViT_CD/pretrain/category_discovery/models/best_model.pt",
-    "SphViT_CD": "results/SphViT_CD/pretrain/category_discovery/models/best_model.pt",
-    "HypViT_CD": "results/HypViT_CD/pretrain/category_discovery/models/best_model.pt",
+    # "SphViT_CD": "results/SphViT_CD/pretrain/category_discovery/models/best_model.pt",
+    # "HypViT_CD": "results/HypViT_CD/pretrain/category_discovery/models/best_model.pt",
 }
 # ==========================================
 # ==========================================
@@ -71,7 +69,7 @@ def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str
     except Exception as e:
         logger.warning(f"Resolution partially failed: {e}")
 
-    # Neste augmentations in case the config has flattened values
+    # Nest augmentations in case the config has flattened values
     if "augmentations" in cfg and "parameters" not in cfg.augmentations:
         params = {k: v for k, v in cfg.augmentations.items() if k not in ["name", "_transform_class_"]}
         aug_dict = OmegaConf.to_container(cfg.augmentations, resolve=True)
@@ -90,32 +88,37 @@ def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str
     # Dataloader Setup
     test_aug = TestTransform(image_size=cfg.data.image_size, two_views=False)
 
-    labeled_loader = NineClassesDatasetLoader(
+    nineclasses_loader = NineClassesDatasetLoader(
         batch_size=cfg.data.batch_size,
         num_workers=cfg.data.num_workers,
         pin_memory=cfg.data.pin_memory,
-        train_transform=test_aug,
+        train_transform=None, 
         test_transform=test_aug,
     )
 
-    unlabeled_loader = KermanyDatasetLoader(
+    kermany_loader = KermanyDatasetLoader(
         batch_size=cfg.data.batch_size,
         num_workers=cfg.data.num_workers,
         pin_memory=cfg.data.pin_memory,
-        train_transform=test_aug,
+        train_transform=None,
         test_transform=test_aug,
     )
 
-    cd_loader = CategoryDiscoveryJointLoader(
-        labeled_loader=labeled_loader,
-        unlabeled_loader=unlabeled_loader,
+    cd_loader = OCTCategoryDiscoveryLoader(
+        nineclasses_builder=nineclasses_loader,
+        kermany_builder=kermany_loader,
+        train_transform_labeled=test_aug,    
+        train_transform_unlabeled=test_aug,  
+        test_transform=test_aug,              
+        seed=cfg.seed
     )
 
     # Out-Of-Distribution testing
     eval_loader = cd_loader.build_joint_test_loader()
     
     # Model Setup
-    num_classes = NineClassesLabel.num_classes() # num_classes are only for the classification head trained in labeled data (OPTIMA 9C)
+    num_classes = UnifiedLabelMap.num_classes() 
+    num_known_classes = len(UnifiedLabelMap.get_known_labels())
     model = build_cd_model(cfg, num_classes=num_classes)
 
     # Load checkpoint
@@ -128,8 +131,8 @@ def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str
     # Evaluator & Visualizer
     evaluator = CategoryDiscoveryEvaluator(
         device=device,
-        num_known_classes=NineClassesLabel.num_classes(),
-        num_total_classes=NineClassesLabel.num_classes() + KermanyLabel.num_classes(), # UnionLabelMap.num_classes(), # using the union of classes to evaluate
+        num_known_classes=num_known_classes,
+        num_total_classes=num_classes,
         space=space,
         curvature=curvature,
     )
@@ -139,7 +142,7 @@ def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str
         encoder_variant=cfg.model.encoder_version,
         hyp_c=curvature,
         experiment=display_name,
-        num_known_classes=NineClassesLabel.num_classes()
+        num_known_classes=num_known_classes
     )
 
     with torch.no_grad():
@@ -163,18 +166,21 @@ def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str
     raw_embs = results["raw"]["embeddings"]
     raw_labels = results["raw"]["labels"]
     preds_np = results["raw"]["predictions"]
+    sources = results["raw"].get("sources", None)
 
     embs_np = raw_embs.cpu().numpy() if isinstance(raw_embs, torch.Tensor) else raw_embs
     labels_np = raw_labels.cpu().numpy() if isinstance(raw_labels, torch.Tensor) else raw_labels
 
     visualizer.plot_embeddings(
         embs_np,
-        labels_np, 
+        labels_np,
+        sources=sources, 
         path=str(viz_dir / "embedding_projection.png")
         )
     visualizer.plot_embeddings_amd_grouped(
         embs_np, 
         labels_np, 
+        sources=sources,
         path=str(viz_dir / "embedding_projection_amd_grouped.png")
     )
 
@@ -187,6 +193,7 @@ def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str
     visualizer.plot_embeddings_intersection_classes(
         embs_np,
         labels_np, 
+        sources=sources,
         path=str(viz_dir / "embedding_projection_intersection.png")
         )
     logger.success(f"Completed evaluation for {display_name}")

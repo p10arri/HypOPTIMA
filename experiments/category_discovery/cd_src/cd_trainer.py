@@ -18,7 +18,7 @@ import wandb
 
 from experiments.category_discovery.cd_src.cd_losses import CategoryDiscoveryLoss
 from experiments.category_discovery.cd_src.cd_evaluator import CategoryDiscoveryEvaluator
-from src.utils.enums import Space, NineClassesLabel, KermanyLabel, UnifiedLabelMap
+from src.utils.enums import Space, UnifiedLabelMap
 
 def seed_all(seed: int):
     np.random.seed(seed)
@@ -96,10 +96,11 @@ class CategoryDiscoveryTrainer:
 
         # Union of labels
         self.num_total_classes = UnifiedLabelMap.num_classes()
-        
+        self.known_classes = len(UnifiedLabelMap.get_known_labels)
+
         self.evaluator = CategoryDiscoveryEvaluator(
             device=self.device,
-            num_known_classes = NineClassesLabel.num_classes(),
+            num_known_classes = self.known_classes,
             num_total_classes = self.num_total_classes,
             space=self.space,
             curvature=self.curvature,
