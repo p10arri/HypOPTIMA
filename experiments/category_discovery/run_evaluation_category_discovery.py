@@ -23,7 +23,7 @@ from experiments.category_discovery.cd_src.cd_trainer import seed_all
 # CONFIGURATION DICTIONARY
 # ==========================================
 EXPERIMENTS_TO_EVAL = {
-    "EucViT_CD": "results/EucViT_CD/pretrain/category_discovery/models/best_model.pt",
+    # "EucViT_CD": "results/EucViT_CD/pretrain/category_discovery/models/best_model.pt",
     # "SphViT_CD": "results/SphViT_CD/pretrain/category_discovery/models/best_model.pt",
     "HypViT_CD": "results/HypViT_CD/pretrain/category_discovery/models/best_model.pt",
 }
@@ -34,7 +34,11 @@ def register_custom_resolvers():
     if not OmegaConf.has_resolver("hydra"):
         OmegaConf.register_new_resolver("hydra", lambda x: f"hydra_placeholder_{x}")
 
-def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str = "results/evaluation_summary.csv"):
+def run_cd_evaluation(
+        display_name: str, 
+        model_path: Path, 
+        summary_csv_path: str = "results/evaluation_summary.csv"
+    ):
     
     register_custom_resolvers()
     model_path = Path(model_path)
@@ -58,16 +62,12 @@ def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str
             return None
 
     logger.info(f"[{display_name}] Using config: {config_path}")
-
     cfg = OmegaConf.load(config_path)
-    try:
-        OmegaConf.resolve(cfg)
-    except Exception as e:
-        logger.warning(f"Resolution partially failed: {e}")
-    try:
-        OmegaConf.resolve(cfg)
-    except Exception as e:
-        logger.warning(f"Resolution partially failed: {e}")
+    for _ in range(2):  # two-pass resolve for nested interpolations
+        try:
+            OmegaConf.resolve(cfg)
+        except Exception as e:
+            logger.warning(f"Resolution partially failed: {e}")
 
     # Nest augmentations in case the config has flattened values
     if "augmentations" in cfg and "parameters" not in cfg.augmentations:
@@ -80,7 +80,6 @@ def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str
         })
 
     seed_all(cfg.seed)
-
     device = cfg.device
     space = Space(cfg.space.name)
     curvature = OmegaConf.select(cfg, "space.curvature", default=None)
@@ -157,23 +156,29 @@ def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str
         "model_path": str(model_path)
     }
     save_results_to_csv(results, metadata, summary_csv_path)
+    
+    # raw_embs = results["raw"]["embeddings"]
+    # raw_labels = results["raw"]["labels"]
+    # preds_np = results["raw"]["predictions"]
+    # sources = results["raw"].get("sources", None)
+    
+    # embs_np = raw_embs.cpu().numpy() if isinstance(raw_embs, torch.Tensor) else raw_embs
+    # labels_np = raw_labels.cpu().numpy() if isinstance(raw_labels, torch.Tensor) else raw_labels
 
+    raw = results["raw"]
+    embs_np = raw["embeddings"]
+    labels_np = raw["labels"]
+    sources = raw.get("sources", None)
+
+    preds_logit = raw["predictions"]
+    preds_emb   = raw.get("emb_predictions", None)
 
     # Visualization
     viz_dir = Path("results/plots_category_discovery") / display_name
     viz_dir.mkdir(parents=True, exist_ok=True)
-    
-    raw_embs = results["raw"]["embeddings"]
-    raw_labels = results["raw"]["labels"]
-    preds_np = results["raw"]["predictions"]
-    sources = results["raw"].get("sources", None)
-    
-    embs_np = raw_embs.cpu().numpy() if isinstance(raw_embs, torch.Tensor) else raw_embs
-    labels_np = raw_labels.cpu().numpy() if isinstance(raw_labels, torch.Tensor) else raw_labels
 
     centroids, centroid_labels = visualizer.compute_true_centroids(
-        embs=embs_np,
-        labels=labels_np,
+        embs=embs_np, labels=labels_np,
     )
 
     visualizer.plot_embeddings(
@@ -187,21 +192,19 @@ def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str
     
     grouped_labels_np = visualizer.map_labels_to_amd_grouped(labels_np)
     amd_centroids, amd_centroid_labels = visualizer.compute_true_centroids(
-        embs=embs_np,
-        labels=grouped_labels_np,
+        embs=embs_np, labels=grouped_labels_np,
     )
     visualizer.plot_embeddings_amd_grouped(
-        embs_np, 
-        labels_np, 
+        embs_np, labels_np,
         sources=sources,
         centroids_high=amd_centroids,
         centroid_labels=amd_centroid_labels,
-        path=str(viz_dir / "embedding_projection_amd_grouped.png")
+        path=str(viz_dir / "embedding_projection_amd_grouped.png"),
     )
 
     visualizer.plot_confusion_matrix_gcd(
         targets=labels_np,
-        predictions=preds_np,
+        predictions=preds_emb,
         path=str(viz_dir / "matched_confusion_matrix.png")
     )
     logger.success(f"Completed evaluation for {display_name}")
@@ -209,19 +212,29 @@ def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str
 
 def save_results_to_csv(results: dict, metadata: dict, output_path: str):
     row = {**metadata}
-    
+
+    # ── logit branch (primary) ────────────────────────────────────────────────
     row["cluster_acc_all"] = results.get("eval/cluster_acc_all", 0.0)
     row["cluster_acc_old"] = results.get("eval/cluster_acc_old", 0.0)
     row["cluster_acc_new"] = results.get("eval/cluster_acc_new", 0.0)
+    row["mean_accuracy"]   = results.get("mean_accuracy", 0.0)
+    row["f1_macro_all"]    = results.get("f1_macro_all", 0.0)
+    row["f1_macro_old"]    = results.get("f1_macro_old", 0.0)
+    row["f1_macro_new"]    = results.get("f1_macro_new", 0.0)
 
-    row["mean_accuracy"] = results.get("mean_accuracy", 0.0)
-    row["f1_macro"] = results.get("mean_f1_macro", 0.0)
-    row["f1_weighted"] = results.get("mean_f1_weighted", 0.0)
+    # ── embedding branch (diagnostic) ────────────────────────────────────────
+    row["emb_cluster_acc_all"] = results.get("emb/eval/cluster_acc_all", 0.0)
+    row["emb_cluster_acc_old"] = results.get("emb/eval/cluster_acc_old", 0.0)
+    row["emb_cluster_acc_new"] = results.get("emb/eval/cluster_acc_new", 0.0)
+    row["emb_f1_macro_all"]    = results.get("emb/f1_macro_all", 0.0)
 
-    # Collect sub-class keys if stored inside results
+    # ── sweep remaining scalar metrics (balanced_accuracy_*, etc.) ────────────
+    skip = {"raw"}
     for key, value in results.items():
-        if any(substring in key for substring in ["f1_macro_", "balanced_accuracy_"]):
-            if isinstance(value, (int, float, np.number)):
+        if key in skip:
+            continue
+        if isinstance(value, (int, float, np.number)):
+            if key not in row:          # don't overwrite explicit entries above
                 row[key] = value
 
     output_path = Path(output_path)
@@ -237,15 +250,16 @@ def save_results_to_csv(results: dict, metadata: dict, output_path: str):
             df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
     else:
         df = pd.DataFrame([row])
-        
+
     df.to_csv(output_path, index=False)
+
 
 if __name__ == "__main__":
     logger.remove()
     logger.add(sys.stdout, level="INFO")
 
     csv_summary_path = "results/evaluation_category_discovery_summary.csv"
-    all_exp_results = {}
+    all_exp_results  = {}
 
     for display_name, model_path in EXPERIMENTS_TO_EVAL.items():
         logger.info(f"{'='*20} Starting Evaluation: {display_name} {'='*20}")
