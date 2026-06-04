@@ -156,6 +156,10 @@ class CategoryDiscoveryEvaluator:
         global_mapping = self._get_global_hungarian_mapping(semantic_targets, y_pred)
         y_matched = np.array([global_mapping.get(p, p) for p in y_pred])
 
+        # gt identifier for each centroid
+        num_centroids = kmeans.centroids.shape[0]
+        centroid_labels = np.array([global_mapping.get(c_idx, c_idx) for c_idx in range(num_centroids)])
+
         ### NOTE: USE SOURCE TAG FOR INDEXING
         # # classification separation masks
         # old_mask = semantic_targets < self.num_known_classes
@@ -165,7 +169,7 @@ class CategoryDiscoveryEvaluator:
     
         old_mask = sources_np == "labeled"
         new_mask = sources_np == "unlabeled"
-        
+
         # Global GCD Cluster Accuracy
         acc_all = np.mean(y_matched == semantic_targets)
         acc_old = np.mean(y_matched[old_mask] == semantic_targets[old_mask]) if np.any(old_mask) else 0.0
@@ -195,5 +199,7 @@ class CategoryDiscoveryEvaluator:
             "labels": targets,
             "predictions": y_pred,
             "sources": sources,
+            "centroids": kmeans.centroids if not hasattr(kmeans.centroids, "detach") else kmeans.centroids.detach().cpu().numpy(),
+            "centroid_labels": centroid_labels,
         }
         return results

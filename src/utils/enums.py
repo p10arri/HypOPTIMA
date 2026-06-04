@@ -180,8 +180,10 @@ class UnifiedLabelMap:
     @classmethod
     def get_known_labels(cls) -> List[int]:
         known_indices = [10,11,12]
-        return sorted(list(set(known_indices)))
+        known_remap = [cls.get_mapped_label(idx) for idx in known_indices]
+        return sorted(list(set(known_remap)))
 
     @classmethod
     def get_unknown_labels(cls) -> List[int]:
-        return list(range(cls.num_classes()))
+        known = set(cls.get_known_labels())
+        return [i for i in range(cls.num_classes()) if i not in known]

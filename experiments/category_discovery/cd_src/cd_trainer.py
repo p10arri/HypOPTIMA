@@ -96,7 +96,7 @@ class CategoryDiscoveryTrainer:
 
         # Union of labels
         self.num_total_classes = UnifiedLabelMap.num_classes()
-        self.known_classes = len(UnifiedLabelMap.get_known_labels)
+        self.known_classes = len(UnifiedLabelMap.get_known_labels())
 
         self.evaluator = CategoryDiscoveryEvaluator(
             device=self.device,
@@ -225,7 +225,7 @@ class CategoryDiscoveryTrainer:
     # --------------------------------------------------
     # JOINT TRAIN STEP
     # --------------------------------------------------
-    def _train_step_joint(self, batch: Dict) -> Tuple[float, Dict]:
+    def _train_step_joint(self, batch: Dict, epoch:int) -> Tuple[float, Dict]:
         self.model.train()
         batch = self._move_batch_to_device(batch)
 
@@ -234,31 +234,34 @@ class CategoryDiscoveryTrainer:
 
         x_l = labeled_batch["img"]
         y_l = labeled_batch["label"]
-
         x_u1 = unlabeled_batch["img"][0]
         x_u2 = unlabeled_batch["img"][1]
 
         self.optimizer.zero_grad()
 
-        # supervised forward
         out_l = self.model(x_l)
-        logits_l = out_l["logits"]
-
-        # contrastive forward (unlabeled)
         out_u1 = self.model(x_u1)
         out_u2 = self.model(x_u2)
 
+        logits_l = out_l["logits"]
         z1 = out_u1["embeddings"]
         z2 = out_u2["embeddings"]
         f1 = out_u1["features"]
         f2 = out_u2["features"]
 
 
+        all_logits = torch.cat([
+        out_l["logits"], out_u1["logits"],   # view 1: labeled + unlabeled
+        out_l["logits"], out_u2["logits"],   # view 2: labeled + unlabeled
+        ], dim=0)
+
         loss, stats = self.loss_fn(
             labeled_logits=logits_l,
             labeled_targets=y_l,
             unlabeled_z1=z1,
             unlabeled_z2=z2,
+            all_logits=all_logits,
+            epoch=epoch,
             unlabeled_fx=f1,
             unlabeled_fy=f2,
         )
@@ -365,7 +368,7 @@ class CategoryDiscoveryTrainer:
             lr = self.optimizer.param_groups[0]["lr"]
 
             for batch in self.train_loader:
-                loss, stats = self._train_step_joint(batch)
+                loss, stats = self._train_step_joint(batch, epoch=epoch)
 
                 epoch_loss += loss
                 self.global_step += 1

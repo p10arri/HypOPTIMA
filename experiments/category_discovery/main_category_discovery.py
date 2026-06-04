@@ -13,7 +13,7 @@ from src.data.dataset_builder import NineClassesDatasetLoader
 from src.utils.enums import Space, UnifiedLabelMap
 
 from experiments.category_discovery.cd_src.kermany_dataset_builder import KermanyDatasetLoader
-from experiments.category_discovery.cd_src.joint_loader_v1 import OCTCategoryDiscoveryLoader
+from experiments.category_discovery.cd_src.joint_loader import OCTCategoryDiscoveryLoader
 from experiments.category_discovery.cd_src.cd_losses import CategoryDiscoveryLoss
 from experiments.category_discovery.cd_src.cd_model_builder import build_cd_model
 from experiments.category_discovery.cd_src.cd_trainer import CategoryDiscoveryTrainer, seed_all

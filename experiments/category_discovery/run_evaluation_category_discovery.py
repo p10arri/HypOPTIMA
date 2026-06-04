@@ -13,7 +13,7 @@ from src.data.dataset_builder import NineClassesDatasetLoader
 from src.utils.enums import Space, UnifiedLabelMap
 
 from experiments.category_discovery.cd_src.kermany_dataset_builder import KermanyDatasetLoader
-from experiments.category_discovery.cd_src.joint_loader_v1 import OCTCategoryDiscoveryLoader
+from experiments.category_discovery.cd_src.joint_loader import OCTCategoryDiscoveryLoader
 from experiments.category_discovery.cd_src.cd_model_builder import build_cd_model
 from experiments.category_discovery.cd_src.cd_evaluator import CategoryDiscoveryEvaluator
 from experiments.category_discovery.cd_src.cd_visualizer import CategoryDiscoveryVisualizer
@@ -25,7 +25,7 @@ from experiments.category_discovery.cd_src.cd_trainer import seed_all
 EXPERIMENTS_TO_EVAL = {
     "EucViT_CD": "results/EucViT_CD/pretrain/category_discovery/models/best_model.pt",
     # "SphViT_CD": "results/SphViT_CD/pretrain/category_discovery/models/best_model.pt",
-    # "HypViT_CD": "results/HypViT_CD/pretrain/category_discovery/models/best_model.pt",
+    "HypViT_CD": "results/HypViT_CD/pretrain/category_discovery/models/best_model.pt",
 }
 # ==========================================
 # ==========================================
@@ -167,35 +167,43 @@ def run_cd_evaluation(display_name: str, model_path: Path, summary_csv_path: str
     raw_labels = results["raw"]["labels"]
     preds_np = results["raw"]["predictions"]
     sources = results["raw"].get("sources", None)
-
+    
     embs_np = raw_embs.cpu().numpy() if isinstance(raw_embs, torch.Tensor) else raw_embs
     labels_np = raw_labels.cpu().numpy() if isinstance(raw_labels, torch.Tensor) else raw_labels
+
+    centroids, centroid_labels = visualizer.compute_true_centroids(
+        embs=embs_np,
+        labels=labels_np,
+    )
 
     visualizer.plot_embeddings(
         embs_np,
         labels_np,
         sources=sources, 
+        centroids_high=centroids,
+        centroid_labels=centroid_labels,
         path=str(viz_dir / "embedding_projection.png")
         )
+    
+    grouped_labels_np = visualizer.map_labels_to_amd_grouped(labels_np)
+    amd_centroids, amd_centroid_labels = visualizer.compute_true_centroids(
+        embs=embs_np,
+        labels=grouped_labels_np,
+    )
     visualizer.plot_embeddings_amd_grouped(
         embs_np, 
         labels_np, 
         sources=sources,
+        centroids_high=amd_centroids,
+        centroid_labels=amd_centroid_labels,
         path=str(viz_dir / "embedding_projection_amd_grouped.png")
     )
 
     visualizer.plot_confusion_matrix_gcd(
-            targets=labels_np,
-            predictions=preds_np,
-            path=str(viz_dir / "matched_confusion_matrix.png")
-        )
-    
-    visualizer.plot_embeddings_intersection_classes(
-        embs_np,
-        labels_np, 
-        sources=sources,
-        path=str(viz_dir / "embedding_projection_intersection.png")
-        )
+        targets=labels_np,
+        predictions=preds_np,
+        path=str(viz_dir / "matched_confusion_matrix.png")
+    )
     logger.success(f"Completed evaluation for {display_name}")
     return results
 

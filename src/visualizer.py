@@ -48,20 +48,20 @@ class Visualizer:
         return f"{prefix}{geo}{self.encoder_variant or ''}"
 
     def project_to_poincare(self, embs_2d: np.ndarray) -> np.ndarray:
-        """Correctly maps UMAP Hyperboloid output to Poincare Disk."""
+        """Maps UMAP Hyperboloid output to Poincare Disk."""
         x, y = embs_2d[:, 0], embs_2d[:, 1]
         # z (time component) for the hyperboloid model: sum(x_i^2) - z^2 = -1/c
-        z = np.sqrt(1/self.hyp_c + x**2 + y**2)
+        z = np.sqrt(1.0/self.hyp_c + x**2 + y**2)
         
         # Projection formula: point = x_spatial / (1/sqrt(c) * z)
-        denom = (1 / np.sqrt(self.hyp_c)) + z
+        denom = (1.0 / np.sqrt(self.hyp_c)) + z
         disk_x = x / denom
         disk_y = y / denom
         
         projected = np.stack([disk_x, disk_y], axis=1)
         
         # Safety clip (ensure points are within the radius R = 1/sqrt(c))
-        max_radius = (1 - 1e-4) / np.sqrt(self.hyp_c)
+        max_radius = (1.0 - 1e-4) / np.sqrt(self.hyp_c)
         norms = np.linalg.norm(projected, axis=1, keepdims=True)
         factors = np.clip(max_radius / (norms + 1e-8), a_min=None, a_max=1.0)
         return projected * factors
