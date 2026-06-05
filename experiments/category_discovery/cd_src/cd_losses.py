@@ -198,19 +198,28 @@ class CategoryDiscoveryLoss(nn.Module):
         unlabeled_z2: torch.Tensor,
         all_logits: torch.Tensor,
         epoch: int,
+        teacher_logits: Optional[torch.Tensor] = None,
         unlabeled_fx: Optional[torch.Tensor] = None,
         unlabeled_fy: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
         """
         Args:
             labeled_logits:  classifier logits for the labeled batch, 1 view.
+                             Receives gradient ONLY through sup_loss (CE).
             labeled_targets: ground-truth class indices for the labeled batch.
             unlabeled_z1/z2: geometric embeddings of the two augmented views
                              of the unlabeled batch (used for contrastive loss).
             all_logits:      classifier logits for the ENTIRE batch (labeled +
                              unlabeled) with BOTH views concatenated:
                              [view1_labeled | view1_unlabeled | view2_labeled | view2_unlabeled]
+                             NOTE: the labeled portions must already be detached
+                             (done in the trainer) so that CE and distillation
+                             gradients don't accumulate twice on labeled logits.
             epoch:           0-based epoch index for the teacher temp schedule.
+            teacher_logits:  all_logits from the PREVIOUS epoch (same batch
+                             position), supplied by the trainer's temporal cache.
+                             When None (epoch 0), falls back to all_logits.detach()
+                             which matches the old same-step behaviour.
             unlabeled_fx/fy: Euclidean backbone features for PairwiseCELossRegularizedGW.
         """
 
@@ -218,7 +227,8 @@ class CategoryDiscoveryLoss(nn.Module):
         sup_loss, sup_stats = self.sup_loss(labeled_logits, labeled_targets)
 
         # Distillation cluster loss + me-max
-        teacher_out  = all_logits.detach()
+        # Use temporal teacher.Fallback: same-step detach on epoch 0
+        teacher_out = teacher_logits if teacher_logits is not None else all_logits.detach()
         distill_loss, distill_stats = self.distill_loss(all_logits, teacher_out, epoch)
 
         memax_loss   = self._me_max_loss(all_logits)
@@ -241,12 +251,11 @@ class CategoryDiscoveryLoss(nn.Module):
         else:
             unsup_loss, unsup_stats = self.unsup_loss(unlabeled_z1, unlabeled_z2)
 
-        # Total loss: loss  = (1 - lambda_sup) * cluster_loss + lambda_sup * cls_loss + contrastive_loss
+        # Total loss: loss  = (1 - lambda_sup) * cluster_loss + lambda_sup * (cls_loss + contrastive_loss)
         total_loss = (
               self.lambda_sup   * sup_loss
-            + self.lambda_unsup * cluster_loss
-            + unsup_loss
-        )
+            + self.lambda_unsup * (cluster_loss + unsup_loss)
+            )
 
         stats = {
             "loss/sup":      sup_loss.item(),

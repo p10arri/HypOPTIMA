@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional, Tuple, List
 
 import torch
 import torch.nn as nn
@@ -79,6 +79,10 @@ class CategoryDiscoveryTrainer:
         self.eval_loader = eval_loader
 
         self.training_stage = cfg.stage_name
+
+        # temporal teacher for DistillLoss, cache logits from previous epochs
+        self._teacher_cache: Optional[List[torch.Tensor]] = None
+        self._teacher_buffer: List[torch.Tensor] = []
 
         self.current_epoch = 0
         self.global_step = 0
@@ -222,11 +226,53 @@ class CategoryDiscoveryTrainer:
         
         logger.info(f"Checkpoint loaded successfully! \n Resumed from epoch {self.current_epoch}"
                     f"(Previous Best Score: {self.best_score:.4f})")
-        
+
+    # --------------------------------------------------
+    # TEMPORAL TEACHER HELPERS
+    # --------------------------------------------------
+
+    def _get_teacher_logits(
+        self,
+        batch_idx: int,
+        current_all_logits: torch.Tensor,
+    ) -> torch.Tensor:
+
+        if self._teacher_cache is None:
+            return current_all_logits.detach()
+ 
+        if batch_idx >= len(self._teacher_cache):
+            # Cache length mismatch
+            return current_all_logits.detach()
+ 
+        cached = self._teacher_cache[batch_idx]
+ 
+        if cached.shape != current_all_logits.shape:
+            return current_all_logits.detach()
+ 
+        return cached.to(self.device)
+    
+    def _accumulate_teacher(self, all_logits: torch.Tensor) -> None:
+        self._teacher_buffer.append(all_logits.detach().cpu())
+ 
+    def _rotate_teacher_cache(self) -> None:
+        """
+        Called at the END of each epoch: Buffer collected at epoch next epoch's cache and clean buffer
+        """
+        self._teacher_cache = self._teacher_buffer
+        self._teacher_buffer = []
+        logger.debug(
+            f"[Teacher] cache rotated — {len(self._teacher_cache)} batches stored"
+        )
+
     # --------------------------------------------------
     # JOINT TRAIN STEP
     # --------------------------------------------------
-    def _train_step_joint(self, batch: Dict, epoch:int) -> Tuple[float, Dict]:
+    def _train_step_joint(
+            self, 
+            batch: Dict, 
+            epoch:int,
+            batch_idx: int,
+        ) -> Tuple[float, Dict]:
         self.model.train()
         batch = self._move_batch_to_device(batch)
 
@@ -250,11 +296,17 @@ class CategoryDiscoveryTrainer:
         f1 = out_u1["features"]
         f2 = out_u2["features"]
 
-
+        # Detach labeled logits from the distillation path
+        logits_l_detached = logits_l.detach()
         all_logits = torch.cat([
-        out_l["logits"], out_u1["logits"],   # view 1: labeled + unlabeled
-        out_l["logits"], out_u2["logits"],   # view 2: labeled + unlabeled
+        logits_l_detached, out_u1["logits"],   # view 1: labeled + unlabeled
+        logits_l_detached, out_u2["logits"],   # view 2: labeled + unlabeled
         ], dim=0)
+        
+        # Temporal teacher
+        teacher_logits = self._get_teacher_logits(batch_idx, all_logits)
+        self._accumulate_teacher(all_logits)
+
 
         loss, stats = self.loss_fn(
             labeled_logits=logits_l,
@@ -262,6 +314,7 @@ class CategoryDiscoveryTrainer:
             unlabeled_z1=z1,
             unlabeled_z2=z2,
             all_logits=all_logits,
+            teacher_logits=teacher_logits,
             epoch=epoch,
             unlabeled_fx=f1,
             unlabeled_fy=f2,
@@ -357,7 +410,11 @@ class CategoryDiscoveryTrainer:
         )
 
         for epoch in range(start_epoch, num_epochs):
-            self.current_epoch = epoch # Sync state
+            self.current_epoch = epoch
+
+            # Reset teacher buffer per epoch
+            self._teacher_buffer = []
+
             epoch_loss = 0.0
 
             if not self.scheduler:
@@ -394,6 +451,9 @@ class CategoryDiscoveryTrainer:
             if self.scheduler:
                 self.scheduler.step()
 
+            # Rotate teacher cache
+            self._rotate_teacher_cache()
+            
             val_interval = self.cfg.trainer.eval_frequency
             if (epoch + 1) % val_interval == 0:
                 self.evaluate()
