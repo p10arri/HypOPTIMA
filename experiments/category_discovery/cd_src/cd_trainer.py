@@ -235,8 +235,12 @@ class CategoryDiscoveryTrainer:
         self,
         batch_idx: int,
         current_all_logits: torch.Tensor,
+        epoch:int
     ) -> torch.Tensor:
-
+        # Don't use stale cache during high-LR warmup phase
+        warmup_epochs = self.cfg.optimizer.warmup_epochs
+        if epoch <= warmup_epochs or self._teacher_cache is None:
+            return current_all_logits.detach()
         if self._teacher_cache is None:
             return current_all_logits.detach()
  
@@ -304,7 +308,7 @@ class CategoryDiscoveryTrainer:
         ], dim=0)
         
         # Temporal teacher
-        teacher_logits = self._get_teacher_logits(batch_idx, all_logits)
+        teacher_logits = self._get_teacher_logits(batch_idx, all_logits,epoch=epoch)
         self._accumulate_teacher(all_logits)
 
 
@@ -422,8 +426,10 @@ class CategoryDiscoveryTrainer:
 
             lr = self.optimizer.param_groups[0]["lr"]
 
-            for batch in self.train_loader:
-                loss, stats = self._train_step_joint(batch, epoch=epoch)
+            for batch_idx, batch in enumerate(self.train_loader):
+                loss, stats = self._train_step_joint(
+                    batch, epoch=epoch, batch_idx=batch_idx
+                )
 
                 epoch_loss += loss
                 self.global_step += 1
@@ -453,7 +459,7 @@ class CategoryDiscoveryTrainer:
 
             # Rotate teacher cache
             self._rotate_teacher_cache()
-            
+
             val_interval = self.cfg.trainer.eval_frequency
             if (epoch + 1) % val_interval == 0:
                 self.evaluate()

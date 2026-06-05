@@ -12,7 +12,7 @@ echo " Starting Category Discovery Experiment Suite..."
 
 
 # Hyperbolic ViT
-python -m experiments.category_discovery.main_category_discovery experiment=HypViT_CD_WarmerTeacher_v2 \
+python -m experiments.category_discovery.main_category_discovery experiment=HypViT_CD_StaleTeacher \
     fast_dev_run=False \
     model=vit \
     space=hyperbolic \
