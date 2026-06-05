@@ -105,8 +105,8 @@ def main(cfg: DictConfig):
         curvature=getattr(cfg.space, "curvature", 0.0),
         thau=getattr(cfg.space, "thau", 0.1),
         n_epochs=int(cfg.trainer.epochs),
-        lambda_sup=float(1.0 - cfg.loss.lambda_factor),
-        lambda_unsup=cfg.loss.lambda_factor,
+        lambda_sup=cfg.loss.lambda_sup,
+        lambda_unsup=float(1.0 - cfg.loss.lambda_sup),
         memax_weight=getattr(cfg.loss, "memax_weight", 2.0),
         warmup_teacher_temp=getattr(cfg.loss, "warmup_teacher_temp", 0.07),
         teacher_temp=getattr(cfg.loss, "teacher_temp", 0.04),
@@ -121,7 +121,7 @@ def main(cfg: DictConfig):
             model.parameters(),
             lr=cfg.optimizer.lr,
             weight_decay=0.0,
-            stabilize=10
+            stabilize=1 # SimHypGCD use stabilize=10
         )
     else:
         optimizer = torch.optim.AdamW(

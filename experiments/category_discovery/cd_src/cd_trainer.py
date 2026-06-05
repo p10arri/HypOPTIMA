@@ -156,7 +156,7 @@ class CategoryDiscoveryTrainer:
                 lr = init_lr * (epoch + 1) / warmup_epochs
             else:
                 # Cosine decay with floor
-                min_lr = init_lr * 0.001
+                min_lr = init_lr * 0.01 # NOTE: Changed from 0.001
                 decay_ratio = 0.5 * (1.0 + math.cos(math.pi * (epoch - warmup_epochs) / (max_epoch - warmup_epochs)))
                 lr = min_lr + (init_lr - min_lr) * decay_ratio
 
@@ -188,15 +188,16 @@ class CategoryDiscoveryTrainer:
         torch.save(checkpoint, latest_path)
         if is_best:
             torch.save(checkpoint, best_path)
-            if self.wandb:
-                artifact_metadata = {"score": current_score, "epoch": self.current_epoch}
-                artifact = wandb.Artifact(
-                name=f"{self.cfg.experiment}_best_model", 
-                type="model",
-                metadata= artifact_metadata
-                )
-                artifact.add_file(str(best_path))           
-                wandb.log_artifact(artifact)
+            # NOTE: Removed not to populate wandb (max capacity 200GB of free version)
+            # if self.wandb:
+            #     artifact_metadata = {"score": current_score, "epoch": self.current_epoch}
+            #     artifact = wandb.Artifact(
+            #         name=f"{self.cfg.experiment}_best_model", 
+            #         type="model",
+            #         metadata= artifact_metadata
+            #     )
+            #     artifact.add_file(str(best_path))           
+            #     wandb.log_artifact(artifact)
         
         self.model.train()        
         return is_best
