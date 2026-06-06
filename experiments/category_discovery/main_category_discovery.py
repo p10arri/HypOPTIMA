@@ -47,12 +47,19 @@ def main(cfg: DictConfig):
     logger.info(f" Stage: {stage_name} | Space: {space.value}")   
     
     # Augmentations
-    # NormalAugmentations for labeled data
-    cfg_aug = OmegaConf.load("config/augmentations/normal.yaml")
+    # # NormalAugmentations for labeled data
+    # cfg_aug = OmegaConf.load("config/augmentations/normal.yaml")
+    # cfg_aug.update({"data":{"image_size": cfg.data.image_size}}) # inject image_size
+
+    # aug_params = cfg_aug.parameters
+    # train_aug_labeled =  NormalAugmentations(**aug_params, two_views=False)
+
+    #  OCTHeavyAugmentations for the labeled data
+    cfg_aug = OmegaConf.load("config/augmentations/oct_heavy.yaml")
     cfg_aug.update({"data":{"image_size": cfg.data.image_size}}) # inject image_size
 
     aug_params = cfg_aug.parameters
-    train_aug_labeled =  NormalAugmentations(**aug_params, two_views=False)
+    train_aug_labeled =  OCTHeavyAugmentations(**aug_params, two_views=False) # 1 view
     
     # OCTHeavyAugmentations for unlabeled data
     cfg_aug = OmegaConf.load("config/augmentations/oct_heavy.yaml")
@@ -99,6 +106,21 @@ def main(cfg: DictConfig):
     num_classes = UnifiedLabelMap.num_classes()   # num_classes are only for the classification head trained in labeled data (Kermany-kermany.cnv)
     model = build_cd_model(cfg, num_classes=num_classes)
 
+    # Warm-start: Load pretrained weights from HypViT
+    if getattr(cfg.model, "warm_start", False):
+        if space == Space.HYPERBOLIC:
+            pretrain_path = PROJECT_ROOT / "results/HypViT_OCTHeavy/pretrain/pretrain/models/best_model.pt"
+            logger.info(f"[warm_start] loading {pretrain_path}")
+            checkpoint = torch.load(pretrain_path, map_location="cpu", weights_only=False)
+
+            state = checkpoint["model_state_dict"]
+            # load backbone + projector (has no weights)
+            state = {k: v for k, v in state.items() if k.startswith(("backbone.", "projector."))}
+
+            missing, unexpected = model.load_state_dict(state, strict=False)
+            logger.info(f"[warm_start] missing keys: {missing}")
+            logger.info(f"[warm_start] unexpected keys: {unexpected}")
+
     # Loss and Optimizer
     loss_fn = CategoryDiscoveryLoss(
         space=space,
@@ -121,7 +143,7 @@ def main(cfg: DictConfig):
             model.parameters(),
             lr=cfg.optimizer.lr,
             weight_decay=0.0,
-            stabilize=1 # SimHypGCD use stabilize=10
+            stabilize=10
         )
     else:
         optimizer = torch.optim.AdamW(

@@ -222,6 +222,149 @@ class CategoryDiscoveryTrainer:
     # --------------------------------------------------
     # JOINT TRAIN STEP
     # --------------------------------------------------
+    # def _train_step_joint(
+    #         self, 
+    #         batch: Dict, 
+    #         epoch:int,
+    #     ) -> Tuple[float, Dict]:
+
+    #     self.model.train()
+    #     batch = self._move_batch_to_device(batch)
+
+    #     labeled_batch = batch["labeled"]
+    #     unlabeled_batch = batch["unlabeled"]
+
+    #     x_l = labeled_batch["img"]
+    #     y_l = labeled_batch["label"]
+    #     x_u1 = unlabeled_batch["img"][0]
+    #     x_u2 = unlabeled_batch["img"][1]
+        
+    #     self.optimizer.zero_grad()
+
+    #     out_l = self.model(x_l)
+    #     out_u1 = self.model(x_u1)
+    #     out_u2 = self.model(x_u2)
+
+    #     logits_l = out_l["logits"] # grad flow-> CE only
+    #     z1 = out_u1["embeddings"]
+    #     z2 = out_u2["embeddings"]
+    #     f1 = out_u1["features"]
+    #     f2 = out_u2["features"]
+
+    #     # Detach labeled logits from the distillation
+    #     logits_l_sg = logits_l.detach()
+    #     all_logits  = torch.cat([
+    #         logits_l_sg, out_u1["logits"],   # view 1
+    #         logits_l_sg, out_u2["logits"],   # view 2
+    #     ], dim=0)
+        
+    #     loss, stats = self.loss_fn(
+    #         labeled_logits=logits_l,
+    #         labeled_targets=y_l,
+    #         unlabeled_z1=z1,
+    #         unlabeled_z2=z2,
+    #         all_logits=all_logits,
+    #         epoch=epoch,
+    #         unlabeled_fx=f1,
+    #         unlabeled_fy=f2,
+    #     )
+
+    #     # Guard against exploiding NaN
+    #     if not torch.isfinite(loss):
+    #         logger.warning(
+    #             f"Non-finite loss ({loss.item()}) at step {self.global_step} "
+    #             f"epoch {epoch} — skipping batch."
+    #         )
+    #         self.optimizer.zero_grad()
+    #         return 0.0, stats
+        
+    #     loss.backward()
+
+    #     grad_norm = torch.nn.utils.clip_grad_norm_(
+    #         self.model.parameters(),
+    #         self.cfg.get("grad_clip", 1.0)
+    #     )
+    #     self.optimizer.step()
+
+    #     with torch.no_grad():
+    #         emb_norm_l = torch.norm(out_l["embeddings"], dim=-1).mean().item()
+    #         emb_norm_u = torch.norm(z1, dim=-1).mean().item()
+
+    #     stats.update(
+    #         {
+    #         "embedding_norm_labeled": emb_norm_l,
+    #         "embedding_norm_unlabeled": emb_norm_u,
+    #         "grad_norm": grad_norm.item() if torch.is_tensor(grad_norm) else grad_norm,
+    #         }
+    #     )
+
+    #     return loss.item(), stats
+    
+    # ------------------------------------------------------------------
+    # FINITE GUARDS
+    # ------------------------------------------------------------------
+
+    def _is_finite_tensors(self, inputs: List[Tuple[str, torch.tensor]]):
+        """Returns True if ALL tensors are finite."""
+        for name, tensor in inputs:
+            if not torch.isfinite(tensor).all():
+                n_nan = tensor.isnan().sum().item()
+                n_inf = tensor.isinf().sum().item()
+                logger.warning(f"[FiniteGuard] Non-finite '{name}' at step={self.global_step} "
+                    f"— nan={n_nan} inf={n_inf} shape={tuple(tensor.shape)} —> skipping batch.")
+                return False
+        return True
+
+    def _is_finite_loss(self, loss: torch.Tensor) -> bool:
+        """Returns True if loss is a finite scalar."""
+        if not torch.isfinite(loss):
+            logger.warning(
+                f"[FiniteGuard] Non-finite loss={loss.item():.6f} "
+                f"at step={self.global_step} — skipping batch."
+            )
+            return False
+        return True
+    
+    def _is_finite_gradients(self) -> bool:
+        """Returns True if all parameter gradients are finite."""
+        bad = [
+            name for name, p in self.model.named_parameters()
+            if p.grad is not None and not torch.isfinite(p.grad).all()
+        ]
+        if bad:
+            logger.warning(
+                f"[FiniteGuard] NaN/Inf gradients at step={self.global_step} "
+                f"in {len(bad)} param(s): {bad[:5]}{'...' if len(bad) > 5 else ''} "
+                f"— skipping update."
+            )
+            return False
+        return True
+ 
+    def _is_finite_weights(self) -> bool:
+        """
+        Returns True if all parameter values are finite.
+        On failure: reloads best checkpoint automatically.
+        """
+        bad = [
+            name for name, p in self.model.named_parameters()
+            if not torch.isfinite(p.data).all()
+        ]
+        if not bad:
+            return True
+ 
+        logger.error(
+            f"[FiniteGuard] NaN/Inf weights after optimizer step={self.global_step} "
+            f"in {len(bad)} param(s): {bad[:5]}{'...' if len(bad) > 5 else ''} "
+            f"— attempting checkpoint recovery."
+        )
+        best_path = self.model_save_path / "best_model.pt"
+        if best_path.exists():
+            self.load_checkpoint(best_path)
+            self.model.train()
+        else:
+            logger.error("[FiniteGuard] No best checkpoint found — training is corrupted.")
+        return False
+    
     def _train_step_joint(
             self, 
             batch: Dict, 
@@ -234,30 +377,48 @@ class CategoryDiscoveryTrainer:
         labeled_batch = batch["labeled"]
         unlabeled_batch = batch["unlabeled"]
 
-        x_l = labeled_batch["img"]
-        y_l = labeled_batch["label"]
-        x_u1 = unlabeled_batch["img"][0]
-        x_u2 = unlabeled_batch["img"][1]
-
+        # labeled: 1 view
+        x_l = labeled_batch["img"]          # [B_l, C, H, W]
+        y_l = labeled_batch["label"]        # [B_l]
+        # unlabeled: 2 view
+        x_u1 = unlabeled_batch["img"][0]    # [B_u, C, H, W]
+        x_u2 = unlabeled_batch["img"][1]    # [B_u, C, H, W]
+        
+        if not self._is_finite_tensors([("x_l", x_l), ("x_u1", x_u1), ("x_u2", x_u2)]):
+            return 0.0, {}
+ 
         self.optimizer.zero_grad()
 
-        out_l = self.model(x_l)
-        out_u1 = self.model(x_u1)
-        out_u2 = self.model(x_u2)
+        try:
+            out_l  = self.model(x_l)    # 1 view labeled forward
+            out_u1 = self.model(x_u1)   # 1st-view unlabeled forward
+            out_u2 = self.model(x_u2)   # 2nd-view unlabeled forward
+        except Exception as e:
+            logger.warning(f"Forward pass failed at step {self.global_step}: {e} skipping.")
+            self.optimizer.zero_grad()
+            return 0.0, {}        
 
-        logits_l = out_l["logits"] # grad flow-> CE only
-        z1 = out_u1["embeddings"]
-        z2 = out_u2["embeddings"]
-        f1 = out_u1["features"]
-        f2 = out_u2["features"]
+        logits_l  = out_l["logits"]       # [B_l, C]  — LIVE gradients, no detach
+        logits_u1 = out_u1["logits"]      # [B_u, C]
+        logits_u2 = out_u2["logits"]      # [B_u, C]
+        z1        = out_u1["embeddings"]  # [B_u, D]
+        z2        = out_u2["embeddings"]  # [B_u, D]
+        f1        = out_u1["features"]    # [B_u, D_feat]
+        f2        = out_u2["features"]    # [B_u, D_feat]
 
-        # Detach labeled logits from the distillation
-        logits_l_sg = logits_l.detach()
-        all_logits  = torch.cat([
-            logits_l_sg, out_u1["logits"],   # view 1
-            logits_l_sg, out_u2["logits"],   # view 2
+        if not self._is_finite_tensors(
+            [("logits_l", logits_l), ("emb_u1", z1), ("emb_u2", z2)]
+        ):
+            self.optimizer.zero_grad()
+            return 0.0, {}
+               
+        # all_logits build with NO detach on labeled
+        all_logits = torch.cat([
+            logits_l, logits_u1,   # view-1 half
+            logits_l, logits_u2,   # view-2 half
         ], dim=0)
-        
+
+
         loss, stats = self.loss_fn(
             labeled_logits=logits_l,
             labeled_targets=y_l,
@@ -269,37 +430,36 @@ class CategoryDiscoveryTrainer:
             unlabeled_fy=f2,
         )
 
-        # Guard against exploiding NaN
-        if not torch.isfinite(loss):
-            logger.warning(
-                f"Non-finite loss ({loss.item()}) at step {self.global_step} "
-                f"epoch {epoch} — skipping batch."
-            )
+        if not self._is_finite_loss(loss):
+            self.optimizer.zero_grad()
+            return 0.0, stats
+
+        loss.backward()
+
+        if not self._is_finite_gradients():
             self.optimizer.zero_grad()
             return 0.0, stats
         
-        loss.backward()
-
         grad_norm = torch.nn.utils.clip_grad_norm_(
             self.model.parameters(),
             self.cfg.get("grad_clip", 1.0)
         )
+
         self.optimizer.step()
+
+        if not self._is_finite_weights():
+            return 0.0, stats
 
         with torch.no_grad():
             emb_norm_l = torch.norm(out_l["embeddings"], dim=-1).mean().item()
             emb_norm_u = torch.norm(z1, dim=-1).mean().item()
 
-        stats.update(
-            {
-            "embedding_norm_labeled": emb_norm_l,
+        stats.update({
+            "embedding_norm_labeled":   emb_norm_l,
             "embedding_norm_unlabeled": emb_norm_u,
             "grad_norm": grad_norm.item() if torch.is_tensor(grad_norm) else grad_norm,
-            }
-        )
-
+        })
         return loss.item(), stats
-
     # --------------------------------------------------
     # EVALUATION
     # --------------------------------------------------
@@ -330,10 +490,10 @@ class CategoryDiscoveryTrainer:
             })
 
         logger.info(
-        f"[Eval | logit ] Epoch {self.current_epoch} | "
-        f"All: {eval_metrics.get('eval/cluster_acc_all', 0):.4f} | "
-        f"Old: {eval_metrics.get('eval/cluster_acc_old', 0):.4f} | "
-        f"New: {eval_metrics.get('eval/cluster_acc_new', 0):.4f}"
+            f"[Eval | logit ] Epoch {self.current_epoch} | "
+            f"All: {eval_metrics.get('eval/cluster_acc_all', 0):.4f} | "
+            f"Old: {eval_metrics.get('eval/cluster_acc_old', 0):.4f} | "
+            f"New: {eval_metrics.get('eval/cluster_acc_new', 0):.4f}"
         )
         logger.info(
             f"[Eval | emb ] Epoch {self.current_epoch} | "

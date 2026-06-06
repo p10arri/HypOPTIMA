@@ -15,24 +15,6 @@ from src.utils.enums import Space
 class DistillLoss(nn.Module):
     """
     Self-distillation clustering loss adapted from HypSimGCD.
-
-    The teacher is the student's own output detached from the graph,
-    sharpened with a temperature that anneals from `warmup_teacher_temp`
-    to `teacher_temp` over `warmup_teacher_temp_epochs` epochs and then
-    stays fixed.  The student is sharpened with `student_temp` (fixed).
-
-    Cross-entropy is computed between the sharpened student distribution
-    and the sharpened teacher distribution, averaged symmetrically over
-    both views (student_out contains [view1 | view2] concatenated along
-    the batch dimension, same as the reference).
-
-    Args:
-        warmup_teacher_temp_epochs: how many epochs to linearly ramp temp
-        n_epochs:                   total training epochs (for schedule)
-        n_views:                    number of augmentation views (2)
-        warmup_teacher_temp:        initial (high) teacher temperature
-        teacher_temp:               final (low, sharp) teacher temperature
-        student_temp:               student temperature (fixed, default 0.1)
     """
 
     def __init__(
@@ -48,10 +30,8 @@ class DistillLoss(nn.Module):
         self.student_temp = student_temp
         self.n_views = n_views
 
-        # Teacher temperature schedule once at init time.
-        # Epochs 0..warmup_teacher_temp_epochs-1: linear ramp warm→sharp.
-        # Epochs warmup_teacher_temp_epochs..n_epochs-1: fixed at teacher_temp.
         warmup = torch.linspace(warmup_teacher_temp, teacher_temp, warmup_teacher_temp_epochs)
+
         fixed  = torch.full((n_epochs - warmup_teacher_temp_epochs,), teacher_temp)
         self.register_buffer("teacher_temp_schedule", torch.cat([warmup, fixed]))
 
@@ -63,10 +43,11 @@ class DistillLoss(nn.Module):
 
     def forward(
             self,
-            student_out: torch.Tensor,
-            teacher_out: torch.Tensor,
+            student_out: torch.Tensor, # [(B_l+B_u)*2, C]  live
+            teacher_out: torch.Tensor, # [(B_l+B_u)*2, C]  detached
             epoch: int,
         ) -> Tuple[torch.Tensor, Dict[str, float]]:
+
         epoch = min(epoch, len(self.teacher_temp_schedule) - 1)
         t_temp = self.teacher_temp_schedule[epoch].item()
 
@@ -86,7 +67,7 @@ class DistillLoss(nn.Module):
                 if i == j:
                     continue
                 # CE(student_i, teacher_j): student view i predicts teacher view j
-                loss_ij = -( teacher_chunks[j] * torch.log(student_chunks[i] + 1e-8) ).sum(dim=1).mean()
+                loss_ij = -(teacher_chunks[j] * torch.log(student_chunks[i] + 1e-8) ).sum(dim=1).mean()
                 total_loss = total_loss + loss_ij
                 n_pairs += 1
 
@@ -136,7 +117,7 @@ class CategoryDiscoveryLoss(nn.Module):
         self.distill_start_epoch = warmup_teacher_temp_epochs
         
         # Supervised loss
-        self.sup_loss = CrossEntropyLoss()    
+        self.sup_loss_fn = CrossEntropyLoss()    
 
         # Self-distillation
         self.distill_loss = DistillLoss(
@@ -178,58 +159,39 @@ class CategoryDiscoveryLoss(nn.Module):
             f"memax_weight={memax_weight}"
         )
 
-    def _me_max_loss(self, logits: torch.Tensor) -> torch.Tensor:
+    def _sup_loss(
+        self,
+        labeled_logits: torch.Tensor,   # [B_l, C]  live — from out_l["logits"]
+        labeled_targets: torch.Tensor,  # [B_l]
+    ) -> Tuple[torch.Tensor, Dict]:
         """
-        Mean-entropy maximization: maximize H(E[p(y|x)]) over the batch.
-
-        Prevents degenerate solutions where every sample is assigned to
-        the same cluster.  The formulation is:
-
-            L_memax = -H(avg_probs) + log(C)    (minimized → maximized entropy)
-
-        where H(p) = -sum(p * log(p)) and log(C) is the entropy of a
-        uniform distribution (upper bound), so the loss is always >= 0
-        and equals 0 only when the average prediction is perfectly uniform.
-
-        `logits` here is the full [B * n_views, C] tensor before softmax.
+        Temperature scaling (/student_temp) on CrossEntropyLoss.
         """
-        avg_probs = (logits / self.student_temp).softmax(dim=1).mean(dim=0)
-        # -sum(p * log(p)) written as sum(p * log(1/p))
-        entropy   = -torch.sum(avg_probs * torch.log(avg_probs + 1e-8))
-        n_classes = logits.shape[1]
-        # subtract log(C) so loss is 0 at maximum entropy (uniform avg)
-        return math.log(float(n_classes)) - entropy
+        scaled = labeled_logits / self.student_temp     # [B_l, C]
+        loss, sup_stats = self.sup_loss_fn(scaled, labeled_targets)
+        return loss, sup_stats
+ 
+
+    def _me_max_loss(self, student_out: torch.Tensor) -> torch.Tensor:
+        "Extracted from HypSimGCD: https://github.com/Visual-AI/HypCD/blob/main/train/train_HypSimGCD.py#L295"
+        avg_probs = (student_out / self.student_temp).softmax(dim=1).mean(dim=0)
+        loss = -torch.sum(torch.log(avg_probs ** (-avg_probs))) + math.log(float(len(avg_probs)))
+        return loss
     
     def forward(
         self,
-        labeled_logits: torch.Tensor,
-        labeled_targets: torch.Tensor,
-        unlabeled_z1: torch.Tensor,
-        unlabeled_z2: torch.Tensor,
-        all_logits: torch.Tensor,
+        labeled_logits: torch.Tensor,    # [B_l, C]  LIVE — no detach
+        labeled_targets: torch.Tensor,   # [B_l]
+        unlabeled_z1: torch.Tensor,      # [B_u, D]  geometric embeddings view 1
+        unlabeled_z2: torch.Tensor,      # [B_u, D]  geometric embeddings view 2
+        all_logits: torch.Tensor,        # [(B_l+B_u)*2, C]  LIVE — no detach on labeled
         epoch: int,
-        unlabeled_fx: Optional[torch.Tensor] = None,
-        unlabeled_fy: Optional[torch.Tensor] = None,
+        unlabeled_fx: Optional[torch.Tensor] = None,   # [B_u, D_feat] Euclidean feats
+        unlabeled_fy: Optional[torch.Tensor] = None,   # [B_u, D_feat]
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
-        """
-        Args:
-            labeled_logits:  classifier logits for the labeled batch, 1 view.
-                             Receives gradient ONLY through sup_loss (CE).
-            labeled_targets: ground-truth class indices for the labeled batch.
-            unlabeled_z1/z2: geometric embeddings of the two augmented views
-                             of the unlabeled batch (used for contrastive loss).
-            all_logits:      classifier logits for the ENTIRE batch (labeled +
-                             unlabeled) with BOTH views concatenated:
-                             [view1_labeled | view1_unlabeled | view2_labeled | view2_unlabeled]
-                             NOTE: the labeled portions must already be detached
-                             (done in the trainer) so that CE and distillation
-                             gradients don't accumulate twice on labeled logits.
-            epoch:           0-based epoch index for the teacher temp schedule.
-            unlabeled_fx/fy: Euclidean backbone features for PairwiseCELossRegularizedGW.
-        """
 
         # Supervised Loss
-        sup_loss, sup_stats = self.sup_loss(labeled_logits, labeled_targets)
+        sup_loss, sup_stats = self._sup_loss(labeled_logits, labeled_targets)
 
 
         # Me-max -> prevent collapse during warmup
@@ -237,7 +199,7 @@ class CategoryDiscoveryLoss(nn.Module):
 
         # Self-Distillation
         if epoch >= self.distill_start_epoch:
-            teacher_out = all_logits.detach() # same-step
+            teacher_out = all_logits.detach() # same-step teacher
             distill_loss, distill_stats = self.distill_loss(
                 all_logits, teacher_out, epoch
             )
@@ -294,255 +256,172 @@ class CategoryDiscoveryLoss(nn.Module):
 
 if __name__ == "__main__":
     import sys
-    from loguru import logger
-
     logger.remove()
     logger.add(sys.stdout, level="INFO")
-
-    # ── configuration ─────────────────────────────────────────────────────────
-    DEVICE      = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    B_L         = 16    # labeled batch size
-    B_U         = 32    # unlabeled batch size
-    N_CLASSES   = 10    # total classes (3 known + 7 novel)
-    N_KNOWN     = 3     # known classes (indices 0..2 in this test)
-    EMBED_DIM   = 128   # hyperbolic embedding dim
-    N_EPOCHS    = 300
-    WARMUP_EP   = 30
-
-    def _rand_hyperbolic(b: int, d: int, c: float = 0.1) -> torch.Tensor:
-        """Random points strictly inside the Poincaré ball (norm < 1/sqrt(c))."""
-        x = torch.randn(b, d)
-        max_norm = (1.0 / math.sqrt(c)) * 0.9          # stay well inside boundary
-        norms    = torch.norm(x, dim=1, keepdim=True)
-        return (x / norms) * (torch.rand(b, 1) * max_norm)
-
-    def _make_loss(space: Space, reg=None) -> CategoryDiscoveryLoss:
+ 
+    DEVICE    = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    B_L, B_U  = 16, 32
+    N_CLASSES = 10
+    N_KNOWN   = 3
+    EMBED_DIM = 128
+    N_EPOCHS  = 300
+    WARMUP_EP = 30
+ 
+    def _rand_hyp(b, d, c=0.1):
+        x     = torch.randn(b, d)
+        norms = torch.norm(x, dim=1, keepdim=True)
+        return (x / norms) * (torch.rand(b, 1) * (1.0 / math.sqrt(c)) * 0.9)
+ 
+    def _make_loss(space, reg=None):
         return CategoryDiscoveryLoss(
-            space=space,
-            curvature=0.1,
-            thau=0.1,
-            n_epochs=N_EPOCHS,
-            lambda_sup=0.65,
-            lambda_unsup=0.35,
-            memax_weight=2.0,
-            warmup_teacher_temp=0.07,
-            teacher_temp=0.04,
-            warmup_teacher_temp_epochs=WARMUP_EP,
-            student_temp=0.1,
+            space=space, curvature=0.1, thau=0.1,
+            n_epochs=N_EPOCHS, lambda_sup=0.65, lambda_unsup=0.35,
+            memax_weight=2.0, warmup_teacher_temp=0.07, teacher_temp=0.04,
+            warmup_teacher_temp_epochs=WARMUP_EP, student_temp=0.1,
             regularization=reg,
         ).to(DEVICE)
-
-    def _make_inputs(space: Space):
-        """Build a full set of inputs matching what the trainer passes."""
+ 
+    def _make_inputs(space):
+        # FIX: labeled_logits LIVE (no detach) — trainer does NOT detach them
         labeled_logits  = torch.randn(B_L, N_CLASSES, device=DEVICE, requires_grad=True)
         labeled_targets = torch.randint(0, N_KNOWN, (B_L,), device=DEVICE)
-
+ 
         if space == Space.HYPERBOLIC:
-            z1 = _rand_hyperbolic(B_U, EMBED_DIM).to(DEVICE).requires_grad_(True)
-            z2 = _rand_hyperbolic(B_U, EMBED_DIM).to(DEVICE).requires_grad_(True)
+            z1 = _rand_hyp(B_U, EMBED_DIM).to(DEVICE).requires_grad_(True)
+            z2 = _rand_hyp(B_U, EMBED_DIM).to(DEVICE).requires_grad_(True)
         else:
             z1 = torch.randn(B_U, EMBED_DIM, device=DEVICE, requires_grad=True)
             z2 = torch.randn(B_U, EMBED_DIM, device=DEVICE, requires_grad=True)
             if space == Space.SPHERICAL:
                 z1 = F.normalize(z1, dim=-1).detach().requires_grad_(True)
                 z2 = F.normalize(z2, dim=-1).detach().requires_grad_(True)
-
-        f1 = torch.randn(B_U, EMBED_DIM, device=DEVICE)  # Euclidean backbone features
+ 
+        f1 = torch.randn(B_U, EMBED_DIM, device=DEVICE)
         f2 = torch.randn(B_U, EMBED_DIM, device=DEVICE)
-
-        # all_logits: [view1_labeled | view1_unlabeled | view2_labeled | view2_unlabeled]
-        # shape: [(B_L + B_U) * 2, N_CLASSES]
+ 
         logits_u1 = torch.randn(B_U, N_CLASSES, device=DEVICE)
         logits_u2 = torch.randn(B_U, N_CLASSES, device=DEVICE)
+ 
+        # FIX: labeled rows present in BOTH halves, NO detach
         all_logits = torch.cat([
-            labeled_logits, logits_u1,   # view 1
-            labeled_logits, logits_u2,   # view 2
-        ], dim=0)                        # [(B_L+B_U)*2, N_CLASSES]
-
+            labeled_logits, logits_u1,   # view-1 half
+            labeled_logits, logits_u2,   # view-2 half
+        ], dim=0)   # [(B_L+B_U)*2, N_CLASSES]
+ 
         return labeled_logits, labeled_targets, z1, z2, f1, f2, all_logits
-
-    # ── test helpers ──────────────────────────────────────────────────────────
-
-    def assert_scalar_finite(t: torch.Tensor, name: str):
-        assert t.ndim == 0,        f"{name}: expected scalar, got shape {t.shape}"
-        assert torch.isfinite(t),  f"{name}: non-finite value {t.item():.6f}"
-
-    def assert_has_grad(t: torch.Tensor, name: str):
-        assert t.grad_fn is not None, f"{name}: no grad_fn — gradient will not flow"
-
-    def run_forward_backward(loss_fn, inputs, epoch, tag):
+ 
+    def run_fwd_bwd(loss_fn, inputs, epoch, tag):
         labeled_logits, labeled_targets, z1, z2, f1, f2, all_logits = inputs
         loss, stats = loss_fn(
-            labeled_logits=labeled_logits,
-            labeled_targets=labeled_targets,
-            unlabeled_z1=z1,
-            unlabeled_z2=z2,
-            all_logits=all_logits,
-            epoch=epoch,
+            labeled_logits=labeled_logits, labeled_targets=labeled_targets,
+            unlabeled_z1=z1, unlabeled_z2=z2,
+            all_logits=all_logits, epoch=epoch,
         )
-        assert_scalar_finite(loss, f"[{tag}] total_loss")
-        assert_has_grad(loss,      f"[{tag}] total_loss")
+        assert loss.ndim == 0 and torch.isfinite(loss), f"[{tag}] non-finite loss {loss}"
+        assert loss.grad_fn is not None,                 f"[{tag}] no grad_fn"
         loss.backward()
-
-        expected_keys = {"loss/sup", "loss/distill", "loss/memax",
-                         "loss/cluster", "loss/unsup", "loss/total"}
-        missing = expected_keys - stats.keys()
-        assert not missing, f"[{tag}] missing stats keys: {missing}"
-
         for k, v in stats.items():
-            assert math.isfinite(v), f"[{tag}] stat '{k}' is non-finite: {v}"
-
+            assert math.isfinite(v), f"[{tag}] stat {k} non-finite: {v}"
         logger.info(
-            f"[{tag}] loss={stats['loss/total']:.4f}  "
-            f"sup={stats['loss/sup']:.4f}  "
-            f"distill={stats['loss/distill']:.4f}  "
-            f"memax={stats['loss/memax']:.4f}  "
+            f"[{tag}] total={stats['loss/total']:.4f} "
+            f"sup={stats['loss/sup']:.4f} "
+            f"distill={stats['loss/distill']:.4f} "
+            f"memax={stats['loss/memax']:.4f} "
             f"unsup={stats['loss/unsup']:.4f}"
         )
-        return stats
-
-    # ── TEST 1: all three spaces, no regularization ───────────────────────────
+ 
+    # TEST 1 — forward+backward, all spaces
     logger.info("=" * 60)
-    logger.info("TEST 1 — forward + backward, all spaces, no regularization")
+    logger.info("TEST 1 — forward + backward, all spaces")
     logger.info("=" * 60)
     for space in [Space.EUCLIDEAN, Space.SPHERICAL, Space.HYPERBOLIC]:
-        loss_fn = _make_loss(space)
-        inputs  = _make_inputs(space)
-        run_forward_backward(loss_fn, inputs, epoch=0,  tag=f"{space.value} epoch=0")
-        run_forward_backward(loss_fn, inputs, epoch=29, tag=f"{space.value} epoch=29")
-        run_forward_backward(loss_fn, inputs, epoch=150,tag=f"{space.value} epoch=150")
-
-    # ── TEST 2: teacher temperature schedule ─────────────────────────────────
+        lf  = _make_loss(space)
+        inp = _make_inputs(space)
+        run_fwd_bwd(lf, inp, 0,   f"{space.value} e=0")
+        run_fwd_bwd(lf, inp, 29,  f"{space.value} e=29")
+        run_fwd_bwd(lf, inp, 150, f"{space.value} e=150")
+ 
+    # TEST 2 — sup_loss: temperature scaling + no double-scaling
     logger.info("=" * 60)
-    logger.info("TEST 2 — teacher temperature schedule")
+    logger.info("TEST 2 — sup_loss: /student_temp before CE, matches F.cross_entropy")
     logger.info("=" * 60)
-    loss_fn = _make_loss(Space.HYPERBOLIC)
-    schedule = loss_fn.distill_loss.teacher_temp_schedule
-
-    assert len(schedule) == N_EPOCHS, \
-        f"schedule length {len(schedule)} != n_epochs {N_EPOCHS}"
-    assert abs(schedule[0].item()  - 0.07) < 1e-5, \
-        f"schedule[0]={schedule[0].item():.5f}, expected 0.07"
-    assert abs(schedule[WARMUP_EP - 1].item() - 0.04) < 1e-5, \
-        f"schedule[{WARMUP_EP-1}]={schedule[WARMUP_EP-1].item():.5f}, expected 0.04"
-    assert abs(schedule[-1].item() - 0.04) < 1e-5, \
-        f"schedule[-1]={schedule[-1].item():.5f}, expected 0.04"
-    # warmup should be strictly monotonically decreasing
-    diffs = schedule[:WARMUP_EP - 1] - schedule[1:WARMUP_EP]
-    assert (diffs >= 0).all(), "warmup is not monotonically decreasing"
-    logger.info(
-        f"  schedule[0]={schedule[0].item():.4f}  "
-        f"schedule[{WARMUP_EP-1}]={schedule[WARMUP_EP-1].item():.4f}  "
-        f"schedule[-1]={schedule[-1].item():.4f}  — OK"
+    lf      = _make_loss(Space.EUCLIDEAN)
+    logits  = torch.randn(B_L, N_CLASSES, device=DEVICE)
+    targets = torch.randint(0, N_KNOWN, (B_L,), device=DEVICE)
+ 
+    our_loss, _ = lf._sup_loss(logits, targets)
+    ref_loss    = F.cross_entropy(logits / 0.1, targets)   # reference scaling
+    assert abs(our_loss.item() - ref_loss.item()) < 1e-5, \
+        f"sup_loss mismatch: ours={our_loss.item():.6f} ref={ref_loss.item():.6f}"
+    logger.info(f"  ours={our_loss.item():.6f}  ref={ref_loss.item():.6f}  — OK")
+ 
+    # TEST 3 — me-max matches reference formula exactly
+    logger.info("=" * 60)
+    logger.info("TEST 3 — me-max formula matches HypSimGCD reference")
+    logger.info("=" * 60)
+    lf       = _make_loss(Space.EUCLIDEAN)
+    logits_t = torch.randn((B_L + B_U) * 2, N_CLASSES, device=DEVICE)
+ 
+    our_mm  = lf._me_max_loss(logits_t).item()
+    avg_p   = (logits_t / 0.1).softmax(dim=1).mean(dim=0)
+    ref_mm  = (-torch.sum(torch.log(avg_p ** (-avg_p))) + math.log(float(N_CLASSES))).item()
+    assert abs(our_mm - ref_mm) < 1e-5, f"me-max mismatch: {our_mm:.6f} vs {ref_mm:.6f}"
+ 
+    uniform = torch.zeros((B_L + B_U) * 2, N_CLASSES, device=DEVICE)
+    peaked  = torch.zeros_like(uniform); peaked[:, 0] = 10.0
+    assert lf._me_max_loss(uniform).item() < 1e-5
+    assert lf._me_max_loss(peaked).item() > lf._me_max_loss(uniform).item()
+    logger.info(f"  ours={our_mm:.6f}  ref={ref_mm:.6f}  peaked > uniform — OK")
+ 
+    # TEST 4 — teacher schedule
+    logger.info("=" * 60)
+    logger.info("TEST 4 — teacher temperature schedule")
+    logger.info("=" * 60)
+    lf = _make_loss(Space.HYPERBOLIC)
+    s  = lf.distill_loss.teacher_temp_schedule
+    assert len(s) == N_EPOCHS
+    assert abs(s[0].item()          - 0.07) < 1e-5
+    assert abs(s[WARMUP_EP - 1].item() - 0.04) < 1e-5
+    assert abs(s[-1].item()         - 0.04) < 1e-5
+    assert (s[:WARMUP_EP - 1] - s[1:WARMUP_EP] >= 0).all(), "warmup not monotone"
+    logger.info("  schedule correct — OK")
+ 
+    # TEST 5 — GW regularization path
+    logger.info("=" * 60)
+    logger.info("TEST 5 — GW regularization forward + backward")
+    logger.info("=" * 60)
+    lf_gw = _make_loss(Space.HYPERBOLIC, reg="gw")
+    inp   = _make_inputs(Space.HYPERBOLIC)
+    labeled_logits, labeled_targets, z1, z2, f1, f2, all_logits = inp
+    loss, stats = lf_gw(
+        labeled_logits=labeled_logits, labeled_targets=labeled_targets,
+        unlabeled_z1=z1, unlabeled_z2=z2,
+        all_logits=all_logits, epoch=50,
+        unlabeled_fx=f1, unlabeled_fy=f2,
     )
-
-    # ── TEST 3: me-max pushes toward uniform — loss decreases as logits flatten
-    logger.info("=" * 60)
-    logger.info("TEST 3 — me-max: uniform logits → loss near zero")
-    logger.info("=" * 60)
-    loss_fn = _make_loss(Space.EUCLIDEAN)
-    peaked  = torch.zeros(B_L + B_U, N_CLASSES, device=DEVICE)
-    peaked[:, 0] = 10.0                            # all mass on class 0
-    uniform = torch.zeros(B_L + B_U, N_CLASSES, device=DEVICE)  # all logits equal
-
-    memax_peaked  = loss_fn._me_max_loss(peaked).item()
-    memax_uniform = loss_fn._me_max_loss(uniform).item()
-
-    assert memax_peaked > memax_uniform, \
-        f"me-max should be higher for peaked ({memax_peaked:.4f}) than uniform ({memax_uniform:.4f})"
-    assert memax_uniform < 1e-3, \
-        f"me-max for uniform logits should be ~0, got {memax_uniform:.6f}"
-    logger.info(
-        f"  me_max(peaked)={memax_peaked:.4f}  "
-        f"me_max(uniform)={memax_uniform:.6f}  — OK"
-    )
-    # ── TEST 4: distill loss is lower with matching teacher than random ────────
-    logger.info("=" * 60)
-    logger.info("TEST 4 — distill: CE(p,p) < CE(p,q_random) on average")
-    logger.info("=" * 60)
-    loss_fn = _make_loss(Space.EUCLIDEAN)
-
-    # The correct invariant: in expectation, CE(p, p) < CE(p, q_random)
-    # because p is the minimizer of CE(·, p) over all distributions.
-    # We cannot test a single sample (fragile) so we average over many trials.
-    # We also cannot test grad==0 directly because teacher is detached from
-    # student — the zero-gradient property holds analytically but floating
-    # point at low temperatures (0.04) introduces O(1e-2) numerical error.
-    n_trials = 200
-    wins = 0
-    t_temp = loss_fn.distill_loss.teacher_temp_schedule[WARMUP_EP].item()
-
-    for _ in range(n_trials):
-        s = torch.randn((B_L + B_U) * 2, N_CLASSES, device=DEVICE)
-        r = torch.randn((B_L + B_U) * 2, N_CLASSES, device=DEVICE)
-        # Use same temperature for both student and teacher to isolate the test
-        with torch.no_grad():
-            p = (s / t_temp).softmax(dim=1)
-            q = (r / t_temp).softmax(dim=1)
-            # CE(p, p): student matches teacher
-            ce_same = -(p * torch.log(p + 1e-8)).sum(dim=1).mean()
-            # CE(p, q): student doesn't match teacher
-            ce_rand = -(q * torch.log(p + 1e-8)).sum(dim=1).mean()
-        if ce_same.item() < ce_rand.item():
-            wins += 1
-
-    win_rate = wins / n_trials
-    assert win_rate >= 0.85, \
-        f"CE(p,p) < CE(p,q_random) in only {win_rate:.0%} of {n_trials} trials, expected ≥85%"
-    logger.info(
-        f"  CE(p,p) < CE(p,q_random) in {wins}/{n_trials} trials ({win_rate:.0%})  — OK"
-    )
-
-    # Numerical gradient check: verify gradient flows at all (non-zero grad)
-    s = torch.randn((B_L + B_U) * 2, N_CLASSES, device=DEVICE, requires_grad=True)
-    teacher = (s / t_temp).softmax(dim=1).detach()
-    student_probs = (s / t_temp).softmax(dim=1)
-    ce = -(teacher * torch.log(student_probs + 1e-8)).sum(dim=1).mean()
-    ce.backward()
-    assert s.grad is not None and s.grad.norm().item() > 0, \
-        "gradient should flow through student logits"
-    assert torch.isfinite(s.grad).all(), \
-        "gradient contains non-finite values"
-    logger.info(
-        f"  gradient flows: grad_norm={s.grad.norm().item():.4f}  — OK"
-    )
-    # ── TEST 5: all_logits shape guard ────────────────────────────────────────
-    logger.info("=" * 60)
-    logger.info("TEST 5 — all_logits must be divisible into n_views chunks")
-    logger.info("=" * 60)
-    loss_fn = _make_loss(Space.HYPERBOLIC)
-    odd_logits = torch.randn(13, N_CLASSES, device=DEVICE)  # 13 not divisible by 2
-    try:
-        # chunk() will produce unequal chunks — the zip loop will still run
-        # but this documents expected behaviour
-        s_chunks = odd_logits.chunk(2, dim=0)
-        assert len(s_chunks[0]) != len(s_chunks[1]), \
-            "Expected unequal chunks for odd batch"
-        logger.info("  chunk() produces unequal chunks for odd batch — caller must ensure even size")
-    except Exception as e:
-        logger.info(f"  Exception raised (acceptable): {e}")
-
-    # ── TEST 6: GW regularization path ───────────────────────────────────────
-    logger.info("=" * 60)
-    logger.info("TEST 6 — GW regularization forward + backward")
-    logger.info("=" * 60)
-    loss_fn_gw = _make_loss(Space.HYPERBOLIC, reg="gw")
-    inputs     = _make_inputs(Space.HYPERBOLIC)
-    labeled_logits, labeled_targets, z1, z2, f1, f2, all_logits = inputs
-    loss, stats = loss_fn_gw(
-        labeled_logits=labeled_logits,
-        labeled_targets=labeled_targets,
-        unlabeled_z1=z1,
-        unlabeled_z2=z2,
-        all_logits=all_logits,
-        epoch=50,
-        unlabeled_fx=f1,
-        unlabeled_fy=f2,
-    )
-    assert_scalar_finite(loss, "GW total_loss")
+    assert loss.ndim == 0 and torch.isfinite(loss)
     loss.backward()
-    logger.info(f"  loss={loss.item():.4f}  — OK")
-
+    logger.info(f"  loss={loss.item():.4f} — OK")
+ 
+    # TEST 6 — gradient flows through labeled logits into all three losses
+    logger.info("=" * 60)
+    logger.info("TEST 6 — labeled logits receive gradient from sup + distill + memax")
+    logger.info("=" * 60)
+    lf     = _make_loss(Space.EUCLIDEAN)
+    inp    = _make_inputs(Space.EUCLIDEAN)
+    labeled_logits, labeled_targets, z1, z2, f1, f2, all_logits = inp
+ 
+    loss, _ = lf(
+        labeled_logits=labeled_logits, labeled_targets=labeled_targets,
+        unlabeled_z1=z1, unlabeled_z2=z2,
+        all_logits=all_logits, epoch=150,   # past distill_start so all 3 terms active
+    )
+    loss.backward()
+    assert labeled_logits.grad is not None, "no grad on labeled_logits"
+    assert torch.isfinite(labeled_logits.grad).all(), "non-finite grad on labeled_logits"
+    assert labeled_logits.grad.norm().item() > 0, "zero grad on labeled_logits"
+    logger.info(f"  labeled_logits grad_norm={labeled_logits.grad.norm().item():.4f} — OK")
+ 
     logger.info("=" * 60)
     logger.info("ALL TESTS PASSED")
     logger.info("=" * 60)

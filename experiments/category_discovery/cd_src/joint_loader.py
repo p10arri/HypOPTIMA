@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import os
 import torch
 from pathlib import Path
@@ -10,39 +12,8 @@ from torchvision import transforms
 
 from src.data.dataset_builder import NineClassesDatasetLoader
 from experiments.category_discovery.cd_src.kermany_dataset_builder import KermanyDatasetLoader
+from experiments.category_discovery.cd_src.cd_sampler import CDWeightedRandomSampler, CDAllClassesKSampler
 from src.utils.enums import UnifiedLabelMap
-
-def _build_weighted_random_sampler(dataset: torch.utils.data.Dataset) -> WeightedRandomSampler:
-    """
-    Builds a WeightedRandomSampler that gives every class equal expected frequency.
-
-    same as HypSimGCD:
-        weight_i = 1 / count(class of sample i)
-    """
-    labels = []
-    for i in range(len(dataset)):
-        item = dataset[i]
-        lbl = item["label"]
-        labels.append(int(lbl.item()) if isinstance(lbl, torch.Tensor) else int(lbl))
-
-    labels = np.array(labels)
-    classes, counts = np.unique(labels, return_counts=True)
-
-    # weight per class = inverse frequency
-    class_weight = {cls: 1.0 / cnt for cls, cnt in zip(classes, counts)}
-    sample_weights = np.array([class_weight[lbl] for lbl in labels])
-
-    logger.info(
-        f"[BalancedSampler] classes={classes.tolist()} "
-        f"counts={counts.tolist()} "
-        f"weights={[f'{class_weight[c]:.5f}' for c in classes]}"
-    )
-
-    return WeightedRandomSampler(
-        weights=torch.DoubleTensor(sample_weights),
-        num_samples=len(dataset),   # one full epoch worth of draws
-        replacement=True,           # required for oversampling minority classes
-    )
 
 class AugmentationDatasetWrapper(torch.utils.data.Dataset):
     def __init__(self, dataset: torch.utils.data.Dataset, transform: Callable):
@@ -163,7 +134,9 @@ class OCTCategoryDiscoveryLoader:
         train_transform_labeled: Callable,    # Expected: normal (1 view)
         train_transform_unlabeled: Callable,  # Expected: heavy (2 views)
         test_transform: Callable,            
-        seed: int = 42
+        seed: int = 42,
+        labeled_sampler_kind: Literal["weighted", "p_k"] = "weighted",
+        p_k_k_per_class: int = 8, 
     ):
         self.nineclasses_builder = nineclasses_builder
         self.kermany_builder = kermany_builder
@@ -173,6 +146,9 @@ class OCTCategoryDiscoveryLoader:
         self.train_transform_unlabeled = train_transform_unlabeled
         self.test_transform = test_transform
 
+
+        self.labeled_sampler_kind = labeled_sampler_kind
+        self.p_k_k_per_class = int(p_k_k_per_class)
 
         self.labeled_train_loader = None
         self.unlabeled_train_loader = None
@@ -263,18 +239,37 @@ class OCTCategoryDiscoveryLoader:
         joint_unlabeled_train_ds = ConcatDataset([nc_train_unlabeled_ds, km_train_unlabeled_ds])
         joint_unlabeled_val_ds = ConcatDataset([nc_val_unlabeled_ds, km_val_unlabeled_ds])
 
-        # Class balance sampler on labeled loader
-        labeled_sampler = _build_weighted_random_sampler(km_train_labeled_ds)
+        # Apply sampler
+        sampler_kind = self.labeled_sampler_kind
+        logger.info(f"[OCTCategoryDiscoveryLoader] labeled sampler = {sampler_kind!r}")
 
-        self.labeled_train_loader = DataLoader(
-            km_train_labeled_ds,
-            batch_size=self.kermany_builder.batch_size,
-            sampler=labeled_sampler,
-            shuffle=False,
-            num_workers=self.kermany_builder.num_workers,
-            pin_memory=self.kermany_builder.pin_memory,
-            drop_last=True
-        )
+        if sampler_kind == "weighted":
+            self.labeled_train_loader = DataLoader(
+                km_train_labeled_ds,
+                batch_size=self.kermany_builder.batch_size,
+                sampler=CDWeightedRandomSampler(km_train_labeled_ds),
+                shuffle=False,
+                num_workers=self.kermany_builder.num_workers,
+                pin_memory=self.kermany_builder.pin_memory,
+                drop_last=True,
+            )
+        elif sampler_kind == "p_k":
+            self.labeled_train_loader = DataLoader(
+                km_train_labeled_ds,
+                batch_sampler=CDAllClassesKSampler(
+                    km_train_labeled_ds,
+                    k_per_class=self.p_k_k_per_class,
+                    seed=self.seed,
+                ),
+                num_workers=self.kermany_builder.num_workers,
+                pin_memory=self.kermany_builder.pin_memory,
+            )
+        
+        else:
+            raise ValueError(
+                f"Unknown labeled_sampler_kind={sampler_kind!r}. "
+                f"Expected 'weighted' or 'p_k'."
+            )
 
         self.unlabeled_train_loader = DataLoader(
             joint_unlabeled_train_ds,
@@ -289,7 +284,7 @@ class OCTCategoryDiscoveryLoader:
         self.labeled_val_loader = DataLoader(
             km_val_labeled_ds,
             batch_size=self.kermany_builder.batch_size,
-            shuffle=False,
+            shuffle=False, # sequential
             num_workers=self.kermany_builder.num_workers,
             pin_memory=self.kermany_builder.pin_memory
         )
