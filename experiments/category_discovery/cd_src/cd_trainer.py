@@ -69,26 +69,18 @@ class CategoryDiscoveryTrainer:
         self.curvature = OmegaConf.select(cfg, "space.curvature", default=None)
 
         self.model = model.to(self.device)
-
         self.loss_fn = loss_fn
-
         self.optimizer = optimizer
         self.scheduler = scheduler
 
         self.train_loader = joint_train_loader
         self.eval_loader = eval_loader
-
         self.training_stage = cfg.stage_name
-
-        # temporal teacher for DistillLoss, cache logits from previous epochs
-        self._teacher_cache: Optional[List[torch.Tensor]] = None
-        self._teacher_buffer: List[torch.Tensor] = []
 
         self.current_epoch = 0
         self.global_step = 0
         self.best_score = -float("inf")
 
-        self.monitor_mode = "max"
         self.resume_from = cfg.trainer.resume_from
 
         self.model_save_path = Path(cfg.model_path)
@@ -228,55 +220,14 @@ class CategoryDiscoveryTrainer:
                     f"(Previous Best Score: {self.best_score:.4f})")
 
     # --------------------------------------------------
-    # TEMPORAL TEACHER HELPERS
-    # --------------------------------------------------
-
-    def _get_teacher_logits(
-        self,
-        batch_idx: int,
-        current_all_logits: torch.Tensor,
-        epoch:int
-    ) -> torch.Tensor:
-        # Don't use stale cache during high-LR warmup phase
-        warmup_epochs = self.cfg.optimizer.warmup_epochs
-        if epoch <= warmup_epochs or self._teacher_cache is None:
-            return current_all_logits.detach()
-        if self._teacher_cache is None:
-            return current_all_logits.detach()
- 
-        if batch_idx >= len(self._teacher_cache):
-            # Cache length mismatch
-            return current_all_logits.detach()
- 
-        cached = self._teacher_cache[batch_idx]
- 
-        if cached.shape != current_all_logits.shape:
-            return current_all_logits.detach()
- 
-        return cached.to(self.device)
-    
-    def _accumulate_teacher(self, all_logits: torch.Tensor) -> None:
-        self._teacher_buffer.append(all_logits.detach().cpu())
- 
-    def _rotate_teacher_cache(self) -> None:
-        """
-        Called at the END of each epoch: Buffer collected at epoch next epoch's cache and clean buffer
-        """
-        self._teacher_cache = self._teacher_buffer
-        self._teacher_buffer = []
-        logger.debug(
-            f"[Teacher] cache rotated — {len(self._teacher_cache)} batches stored"
-        )
-
-    # --------------------------------------------------
     # JOINT TRAIN STEP
     # --------------------------------------------------
     def _train_step_joint(
             self, 
             batch: Dict, 
             epoch:int,
-            batch_idx: int,
         ) -> Tuple[float, Dict]:
+
         self.model.train()
         batch = self._move_batch_to_device(batch)
 
@@ -294,36 +245,39 @@ class CategoryDiscoveryTrainer:
         out_u1 = self.model(x_u1)
         out_u2 = self.model(x_u2)
 
-        logits_l = out_l["logits"]
+        logits_l = out_l["logits"] # grad flow-> CE only
         z1 = out_u1["embeddings"]
         z2 = out_u2["embeddings"]
         f1 = out_u1["features"]
         f2 = out_u2["features"]
 
-        # Detach labeled logits from the distillation path
-        logits_l_detached = logits_l.detach()
-        all_logits = torch.cat([
-        logits_l_detached, out_u1["logits"],   # view 1: labeled + unlabeled
-        logits_l_detached, out_u2["logits"],   # view 2: labeled + unlabeled
+        # Detach labeled logits from the distillation
+        logits_l_sg = logits_l.detach()
+        all_logits  = torch.cat([
+            logits_l_sg, out_u1["logits"],   # view 1
+            logits_l_sg, out_u2["logits"],   # view 2
         ], dim=0)
         
-        # Temporal teacher
-        teacher_logits = self._get_teacher_logits(batch_idx, all_logits,epoch=epoch)
-        self._accumulate_teacher(all_logits)
-
-
         loss, stats = self.loss_fn(
             labeled_logits=logits_l,
             labeled_targets=y_l,
             unlabeled_z1=z1,
             unlabeled_z2=z2,
             all_logits=all_logits,
-            teacher_logits=teacher_logits,
             epoch=epoch,
             unlabeled_fx=f1,
             unlabeled_fy=f2,
         )
 
+        # Guard against exploiding NaN
+        if not torch.isfinite(loss):
+            logger.warning(
+                f"Non-finite loss ({loss.item()}) at step {self.global_step} "
+                f"epoch {epoch} — skipping batch."
+            )
+            self.optimizer.zero_grad()
+            return 0.0, stats
+        
         loss.backward()
 
         grad_norm = torch.nn.utils.clip_grad_norm_(
@@ -416,11 +370,7 @@ class CategoryDiscoveryTrainer:
         for epoch in range(start_epoch, num_epochs):
             self.current_epoch = epoch
 
-            # Reset teacher buffer per epoch
-            self._teacher_buffer = []
-
             epoch_loss = 0.0
-
             if not self.scheduler:
                 self.adjust_learning_rate(epoch, num_epochs)
 
@@ -428,7 +378,7 @@ class CategoryDiscoveryTrainer:
 
             for batch_idx, batch in enumerate(self.train_loader):
                 loss, stats = self._train_step_joint(
-                    batch, epoch=epoch, batch_idx=batch_idx
+                    batch, epoch=epoch,
                 )
 
                 epoch_loss += loss
@@ -456,9 +406,6 @@ class CategoryDiscoveryTrainer:
 
             if self.scheduler:
                 self.scheduler.step()
-
-            # Rotate teacher cache
-            self._rotate_teacher_cache()
 
             val_interval = self.cfg.trainer.eval_frequency
             if (epoch + 1) % val_interval == 0:

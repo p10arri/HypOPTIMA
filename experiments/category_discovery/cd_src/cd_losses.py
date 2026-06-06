@@ -132,10 +132,13 @@ class CategoryDiscoveryLoss(nn.Module):
         self.memax_weight = memax_weight
         self.student_temp = student_temp
 
+        # Epoch from whcih distillation becomes active
+        self.distill_start_epoch = warmup_teacher_temp_epochs
+        
         # Supervised loss
-        self.sup_loss = CrossEntropyLoss()
+        self.sup_loss = CrossEntropyLoss()    
 
-        # Self distillation cluster loss
+        # Self-distillation
         self.distill_loss = DistillLoss(
             warmup_teacher_temp_epochs=warmup_teacher_temp_epochs,
             n_epochs=n_epochs,
@@ -168,6 +171,13 @@ class CategoryDiscoveryLoss(nn.Module):
                 f"Supported: [None/False, 'covariance', 'gw']"
             )
 
+        logger.info(
+            f"[CategoryDiscoveryLoss] distillation deferred until epoch "
+            f"{self.distill_start_epoch} | "
+            f"lambda_sup={lambda_sup} lambda_unsup={lambda_unsup} "
+            f"memax_weight={memax_weight}"
+        )
+
     def _me_max_loss(self, logits: torch.Tensor) -> torch.Tensor:
         """
         Mean-entropy maximization: maximize H(E[p(y|x)]) over the batch.
@@ -198,7 +208,6 @@ class CategoryDiscoveryLoss(nn.Module):
         unlabeled_z2: torch.Tensor,
         all_logits: torch.Tensor,
         epoch: int,
-        teacher_logits: Optional[torch.Tensor] = None,
         unlabeled_fx: Optional[torch.Tensor] = None,
         unlabeled_fy: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
@@ -216,25 +225,36 @@ class CategoryDiscoveryLoss(nn.Module):
                              (done in the trainer) so that CE and distillation
                              gradients don't accumulate twice on labeled logits.
             epoch:           0-based epoch index for the teacher temp schedule.
-            teacher_logits:  all_logits from the PREVIOUS epoch (same batch
-                             position), supplied by the trainer's temporal cache.
-                             When None (epoch 0), falls back to all_logits.detach()
-                             which matches the old same-step behaviour.
             unlabeled_fx/fy: Euclidean backbone features for PairwiseCELossRegularizedGW.
         """
 
         # Supervised Loss
         sup_loss, sup_stats = self.sup_loss(labeled_logits, labeled_targets)
 
-        # Distillation cluster loss + me-max
-        # Use temporal teacher.Fallback: same-step detach on epoch 0
-        teacher_out = teacher_logits if teacher_logits is not None else all_logits.detach()
-        distill_loss, distill_stats = self.distill_loss(all_logits, teacher_out, epoch)
 
-        memax_loss   = self._me_max_loss(all_logits)
+        # Me-max -> prevent collapse during warmup
+        memax_loss = self._me_max_loss(all_logits)
+
+        # Self-Distillation
+        if epoch >= self.distill_start_epoch:
+            teacher_out = all_logits.detach() # same-step
+            distill_loss, distill_stats = self.distill_loss(
+                all_logits, teacher_out, epoch
+            )
+        else:
+            distill_loss = torch.tensor(0.0, device=all_logits.device)
+            distill_stats = {
+                "loss/distill":         0.0,
+                "distill/teacher_temp": self.distill_loss.teacher_temp_schedule[
+                    min(epoch, len(self.distill_loss.teacher_temp_schedule) - 1)
+                ].item(),
+                "distill/student_temp": self.distill_loss.student_temp,
+            }
+
+        
         cluster_loss = distill_loss + self.memax_weight * memax_loss
 
-        # Unsupervised Loss
+        # Unsupervised Contrastive
         if isinstance(self.unsup_loss, PairwiseCELossRegularizedGW):
             if unlabeled_fx is None or unlabeled_fy is None:
                 raise ValueError(
