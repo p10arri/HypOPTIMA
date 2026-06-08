@@ -21,7 +21,7 @@ class CategoryDiscoveryEvaluator:
         num_known_classes: int,
         num_total_classes: int,
         space: Space,
-        curvature: float = 1.0,
+        curvature: float = 0.1,
     ):
         self.device = device
         self.num_known_classes = num_known_classes

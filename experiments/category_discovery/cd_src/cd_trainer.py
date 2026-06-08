@@ -473,7 +473,7 @@ class CategoryDiscoveryTrainer:
         )
 
         # Primary score: logit/argmax branch
-        score = eval_metrics.get("eval/cluster_acc_all", None)
+        score = eval_metrics.get("eval/balanced_accuracy_all ", None)
         if score is None:
             logger.warning("No valid evaluation score found. Defaulting to 0.0")
             score = 0.0
@@ -491,15 +491,21 @@ class CategoryDiscoveryTrainer:
 
         logger.info(
             f"[Eval | logit ] Epoch {self.current_epoch} | "
+            f"BAL all/old/new: "
+            f"{eval_metrics.get('balanced_accuracy_all', 0):.4f}/"
+            f"{eval_metrics.get('balanced_accuracy_old', 0):.4f}/"
+            f"{eval_metrics.get('balanced_accuracy_new', 0):.4f} | "
+            f"RAW all/old/new: "
             f"All: {eval_metrics.get('eval/cluster_acc_all', 0):.4f} | "
             f"Old: {eval_metrics.get('eval/cluster_acc_old', 0):.4f} | "
             f"New: {eval_metrics.get('eval/cluster_acc_new', 0):.4f}"
         )
         logger.info(
-            f"[Eval | emb ] Epoch {self.current_epoch} | "
-            f"All: {eval_metrics.get('emb/eval/cluster_acc_all', 0):.4f} | "
-            f"Old: {eval_metrics.get('emb/eval/cluster_acc_old', 0):.4f} | "
-            f"New: {eval_metrics.get('emb/eval/cluster_acc_new', 0):.4f}"
+            f"[Eval | emb  ] Epoch {self.current_epoch} | "
+            f"BAL all: {eval_metrics.get('emb/balanced_accuracy_all', 0):.4f} | "
+            f"RAW all: {eval_metrics.get('emb/eval/cluster_acc_all', 0):.4f}"
+            f"RAW Old: {eval_metrics.get('emb/eval/cluster_acc_old', 0):.4f} | "
+            f"RAW New: {eval_metrics.get('emb/eval/cluster_acc_new', 0):.4f}"
         )
 
         is_best = self.save_checkpoint(score)

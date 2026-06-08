@@ -270,11 +270,27 @@ class OCTCategoryDiscoveryLoader:
                 f"Unknown labeled_sampler_kind={sampler_kind!r}. "
                 f"Expected 'weighted' or 'p_k'."
             )
+        
+        # Per-source sample balancing: Kermany ~57% larger than NineClasses
+        nc_len = len(nc_train_unlabeled_ds)
+        km_len = len(km_train_unlabeled_ds)
+        weights = ([1.0 / nc_len] * nc_len) + ([1.0 / km_len] * km_len)
+        unlabeled_sampler = WeightedRandomSampler(
+            weights=torch.DoubleTensor(weights),
+            num_samples=nc_len + km_len,
+            replacement=True,
+        )
+        logger.info(
+            f"[OCTCategoryDiscoveryLoader] unlabeled source balancing: "
+            f"NineClasses={nc_len}, Kermany={km_len}, "
+            f"expected batch ratio ≈ 50/50"
+        )
 
         self.unlabeled_train_loader = DataLoader(
             joint_unlabeled_train_ds,
             batch_size=self.nineclasses_builder.batch_size,
-            shuffle=True,
+            shuffle=False,
+            sampler=unlabeled_sampler,
             num_workers=self.nineclasses_builder.num_workers,
             pin_memory=self.nineclasses_builder.pin_memory,
             drop_last=True

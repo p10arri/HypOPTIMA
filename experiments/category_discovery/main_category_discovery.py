@@ -47,19 +47,17 @@ def main(cfg: DictConfig):
     logger.info(f" Stage: {stage_name} | Space: {space.value}")   
     
     # Augmentations
-    # # NormalAugmentations for labeled data
-    # cfg_aug = OmegaConf.load("config/augmentations/normal.yaml")
-    # cfg_aug.update({"data":{"image_size": cfg.data.image_size}}) # inject image_size
-
-    # aug_params = cfg_aug.parameters
-    # train_aug_labeled =  NormalAugmentations(**aug_params, two_views=False)
-
-    #  OCTHeavyAugmentations for the labeled data
-    cfg_aug = OmegaConf.load("config/augmentations/oct_heavy.yaml")
+    # NormalAugmentations for labeled data
+    cfg_aug = OmegaConf.load("config/augmentations/normal.yaml")
     cfg_aug.update({"data":{"image_size": cfg.data.image_size}}) # inject image_size
-
     aug_params = cfg_aug.parameters
-    train_aug_labeled =  OCTHeavyAugmentations(**aug_params, two_views=False) # 1 view
+    train_aug_labeled =  NormalAugmentations(**aug_params, two_views=False)
+
+    # #  OCTHeavyAugmentations for the labeled data
+    # cfg_aug = OmegaConf.load("config/augmentations/oct_heavy.yaml")
+    # cfg_aug.update({"data":{"image_size": cfg.data.image_size}}) # inject image_size
+    # aug_params = cfg_aug.parameters
+    # train_aug_labeled =  OCTHeavyAugmentations(**aug_params, two_views=False) # 1 view
     
     # OCTHeavyAugmentations for unlabeled data
     cfg_aug = OmegaConf.load("config/augmentations/oct_heavy.yaml")
