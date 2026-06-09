@@ -10,8 +10,6 @@ echo "🚀 Starting Experiment Suite..."
 
 echo " Starting Category Discovery Experiment Suite..."
 
-export CUDA_VISIBLE_DEVICES=2
-
 
 # # Hyperbolic ViT
 # python -m experiments.category_discovery.main_category_discovery experiment=HypViT_CD \

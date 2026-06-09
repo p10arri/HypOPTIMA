@@ -342,7 +342,64 @@ class OCTCategoryDiscoveryLoader:
             pin_memory=self.kermany_builder.pin_memory
         )
 
-    
+    def build_joint_test_loader_full(self):
+        #  joint eval set from the WHOLE of each source (train + val + test) 
+ 
+        # Full datasets
+        nc_train, nc_val, nc_test = self.nineclasses_builder.build_dataloaders()
+        km_train, km_val, km_test = self.kermany_builder.build_dataloaders()
+ 
+        # NineClasses
+        nc_full = ConcatDataset([
+            nc_train.dataset, nc_val.dataset, nc_test.dataset
+        ])
+ 
+        # Kermany partition per split
+        km_lab_parts, km_unlab_parts = [], []
+        for km_split in (km_train.dataset, km_val.dataset, km_test.dataset):
+            lab_sub, unlab_sub = self._partition_kermany_dataset(km_split)
+            km_lab_parts.append(lab_sub)
+            km_unlab_parts.append(unlab_sub)
+        km_labeled_raw = ConcatDataset(km_lab_parts)
+        km_unlabeled_raw = ConcatDataset(km_unlab_parts)
+ 
+        # Remap labels into the unified space
+        km_labeled_remap = UnifiedDatasetWrapper(KermanyLabelRemapper(km_labeled_raw))
+        km_unlabeled_remap = UnifiedDatasetWrapper(KermanyLabelRemapper(km_unlabeled_raw))
+        nc_unlabeled_remap = UnifiedDatasetWrapper(nc_full, default_label_name="nineclasses_unknown")
+ 
+        # Single eval view
+        km_labeled_ds = AugmentationDatasetWrapper(km_labeled_remap, self.test_transform)
+        km_unlabeled_ds = AugmentationDatasetWrapper(km_unlabeled_remap, self.test_transform)
+        nc_unlabeled_ds = AugmentationDatasetWrapper(nc_unlabeled_remap, self.test_transform)
+
+        km_labeled_ds = SourceTaggingDataset(km_labeled_ds, "labeled")
+        km_unlabeled_ds = SourceTaggingDataset(km_unlabeled_ds, "unlabeled")
+        nc_unlabeled_ds = SourceTaggingDataset(nc_unlabeled_ds, "unlabeled")
+ 
+        # Concatenate
+        ds_labeled = EvalDatasetWrapper(km_labeled_ds)
+        ds_km_unlabeled = EvalDatasetWrapper(km_unlabeled_ds)
+        ds_nc_unlabeled = EvalDatasetWrapper(nc_unlabeled_ds)
+ 
+        joint_dataset = ConcatDataset([ds_labeled, ds_km_unlabeled, ds_nc_unlabeled])
+ 
+        logger.info(
+            f"[OCTCategoryDiscoveryLoader] FULL joint test set | "
+            f"NineClasses(all)={len(nc_full)} "
+            f"Kermany labeled={len(km_labeled_raw)} unlabeled={len(km_unlabeled_raw)} "
+            f"total={len(joint_dataset)}"
+        )
+ 
+        return DataLoader(
+            joint_dataset,
+            batch_size=self.kermany_builder.batch_size,
+            shuffle=False,
+            num_workers=self.kermany_builder.num_workers,
+            pin_memory=self.kermany_builder.pin_memory
+        )
+ 
+
 class JointLoader:
     def __init__(self, labeled_loader: DataLoader, unlabeled_loader: DataLoader):
         self.labeled_loader = labeled_loader
@@ -436,7 +493,7 @@ if __name__ == "__main__":
     logger.info(f"Unique UNLABELED IDs:   {sorted(list(unique_unlabeled_ids))}")
     logger.info(f"Unique UNLABELED Names: {sorted(list(unique_unlabeled_names))}")
 
-    # === FIXED MAIN: Display source tagging metrics in sanity check ===
+    # === Display source tagging metrics in sanity check ===
     batch = next(iter(joint_train_loader))
     logger.info("=== SANITY CHECK ===")
     logger.info(f"Labeled batch keys: {list(batch['labeled'].keys())}")
@@ -476,7 +533,7 @@ if __name__ == "__main__":
     logger.info(f"Unique VAL UNLABELED Names: {sorted(list(unique_val_unlabeled_names))}")
     logger.info("============================================")
     
-    # === FIXED MAIN: Validate tags tracking correctly across Concat Evaluation Dataset ===
+    # === Validate tags tracking correctly across Concat Evaluation Dataset ===
     joint_test_loader = cd_loader.build_joint_test_loader()
     test_batch = next(iter(joint_test_loader))
     logger.info("=== SANITY CHECK: JOINT TEST BATCH ===")
@@ -484,3 +541,4 @@ if __name__ == "__main__":
     logger.info(f"Test batch labels: {test_batch['label']}")
     logger.info(f"Test batch source splits track: {test_batch['source_split']}")
     logger.info("======================================")
+

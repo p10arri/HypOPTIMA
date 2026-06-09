@@ -7,7 +7,7 @@ import pandas as pd
 from PIL import Image
 from pathlib import Path
 from tqdm import tqdm
-from typing import Tuple, List, Union, Optional, Callable
+from typing import Tuple, List, Union, Optional, Callable, Dict
 from abc import ABC, abstractmethod
 
 from loguru import logger
@@ -199,10 +199,12 @@ class KermanyFlexDataset(Dataset):
     def __init__(
         self,
         data: pd.DataFrame,
-        transform: Optional[Union[Callable, transforms.Compose]] = None
+        transform: Optional[Union[Callable, transforms.Compose]] = None,
+        label_remap: Optional[Dict[int, int]] = None
     ):
         self.data = data
         self.transform = transform if transform else self.get_transform()
+        self.label_remap = label_remap
 
     def __len__(self):
         return len(self.data)
@@ -225,6 +227,9 @@ class KermanyFlexDataset(Dataset):
         label_int = int(row["label_int"])
         label_enum = KermanyLabel(label_int)
 
+        if self.label_remap is not None:
+            label_int = self.label_remap[label_int]
+
         sample = np.load(path)["img"]
         sample = self.transform(sample)
 
@@ -239,7 +244,10 @@ class KermanyFlexDataset(Dataset):
         }
 
     def get_labels(self) -> np.ndarray:
-        return self.data["label_int"].values
+        raw_labels = self.data["label_int"].values
+        if self.label_remap is not None:
+            return np.array([self.label_remap[lbl] for lbl in raw_labels], dtype=np.int64)
+        return raw_labels
     
 class KermanyDatasetLoader:
     def __init__(
@@ -254,6 +262,7 @@ class KermanyDatasetLoader:
         exclude_cnv: bool = True,
         normal_fraction: float = 0.5,
         seed: int = 42,
+        remap_to_contiguous: bool = False,
     ):
         self.base_dir = Path(base_dir)
         self.batch_size = batch_size
@@ -263,10 +272,11 @@ class KermanyDatasetLoader:
         self.train_transform = train_transform
         self.test_transform = test_transform
         self.drop_last = drop_last
-
         self.exclude_cnv = exclude_cnv
         self.normal_fraction = float(normal_fraction)
         self.seed = int(seed)
+        self.remap_to_contiguous = remap_to_contiguous
+        self.label_remap = None
 
         self.train_dataset = None
         self.val_dataset = None
@@ -313,22 +323,32 @@ class KermanyDatasetLoader:
             )
             for split in DatasetSplit
         }
+        # Contiguous label remapping
+        if self.remap_to_contiguous:
+            all_present_labels = set()
+            for df in dfs.values():
+                all_present_labels.update(df["label_int"].unique())
+            
+            sorted_labels = sorted(list(all_present_labels))
+            self.label_remap = {old_label: new_label for new_label, old_label in enumerate(sorted_labels)}
+            logger.info(f"[KermanyDatasetLoader] Contiguous label remapping configured: {self.label_remap}")
+    
         return dfs[DatasetSplit.TRAIN], dfs[DatasetSplit.VAL], dfs[DatasetSplit.TEST]
 
 
     def build_datasets(self):
         train_df, val_df, test_df = self.load_csvs()
 
-        self.train_dataset = KermanyFlexDataset(train_df, self.train_transform)
-        self.val_dataset = KermanyFlexDataset(val_df, self.test_transform)
-        self.test_dataset = KermanyFlexDataset(test_df, self.test_transform)
+        self.train_dataset = KermanyFlexDataset(train_df, self.train_transform, label_remap=self.label_remap)
+        self.val_dataset = KermanyFlexDataset(val_df, self.test_transform, label_remap=self.label_remap)
+        self.test_dataset = KermanyFlexDataset(test_df, self.test_transform, label_remap=self.label_remap)
 
         return self.train_dataset, self.val_dataset, self.test_dataset
 
     def build_full_dataset(self):
         train_df, val_df, test_df = self.load_csvs()
         full_df = pd.concat([train_df, val_df, test_df], ignore_index=True)
-        return KermanyFlexDataset(full_df, self.test_transform)
+        return KermanyFlexDataset(full_df, self.test_transform, label_remap=self.label_remap)
 
     def build_dataloaders(self, sampler=None, batch_sampler=None):
         if self.train_dataset is None:
@@ -401,6 +421,33 @@ class KermanyDatasetLoader:
 
         return train_loader, val_loader
     
+    def build_stratified_subsets(self, samples_per_class: int = 2) -> Tuple[Subset, Subset]:
+        """
+        Build tiny class-balanced Subsets of the train/val datasets for fast_dev_run.
+        """
+        if self.train_dataset is None:
+            self.build_datasets()
+
+        def _subset(ds: KermanyFlexDataset) -> Subset:
+            labels = ds.get_labels()  # already remapped if remap_to_contiguous
+            rng = np.random.default_rng(self.seed)
+            chosen: List[int] = []
+            for cls in np.unique(labels):
+                cls_idx = np.where(labels == cls)[0]
+                take = min(samples_per_class, len(cls_idx))
+                chosen.extend(rng.choice(cls_idx, size=take, replace=False).tolist())
+            rng.shuffle(chosen)
+            return Subset(ds, chosen)
+
+        train_sub = _subset(self.train_dataset)
+        val_sub = _subset(self.val_dataset)
+
+        logger.info(
+            f"[KermanyDatasetLoader] stratified subset | "
+            f"train={len(train_sub)} val={len(val_sub)} "
+            f"(<= {samples_per_class}/class)"
+        )
+        return train_sub, val_sub
 ## -------------------- BUILD DATASET --------------------
 def run_builder(csv_root: str, is_test: bool = False):
     """
@@ -429,56 +476,7 @@ def run_builder(csv_root: str, is_test: bool = False):
         df_test = pd.read_csv(output_dir / "val.csv")
         logger.info(f"Verified small dataset created with {len(df_test)} samples in Val split.")
 
-# ==================================================
-if __name__ == "__main__":
-    import argparse
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", type=str, default="full", choices=["full", "test"])
-    args = parser.parse_args()
 
-    run_builder(KERMANY_DATA_DIR, is_test=(args.mode == "test"))
-
-    # Sanity Check Dataloader
-    logger.info("Running DataLoader sanity check...")
-
-    output_folder = "kermany"
-    drop_last = True
-    if args.mode == "test":
-        output_folder = "kermany_TEST"
-        drop_last = False
-
-    loader_builder = KermanyDatasetLoader(
-        batch_size=8,
-        num_workers=2,
-        base_dir=PROCESSED_DATA_DIR / output_folder,
-        drop_last=drop_last
-    )
-
-    train_loader, val_loader, test_loader = loader_builder.build_dataloaders()
-
-    batch = next(iter(train_loader))
-
-    imgs = batch["img"]
-    labels = batch["label"]
-    label_names = batch["label_name"]
-
-    logger.info(f"Train batch img shape: {imgs.shape}")   # [B, C, H, W]
-    logger.info(f"Train batch labels shape: {labels.shape}")
-    logger.info(f"Train batch labels: {labels.tolist()}")
-    logger.info(f"Train batch label_names: {list(label_names)}")
-
-    # check value range
-    logger.info(f"Image min/max: {imgs.min().item():.4f} / {imgs.max().item():.4f}")
-
-    # quick class histogram
-    unique, counts = torch.unique(labels, return_counts=True)
-    hist = {int(k): int(v) for k, v in zip(unique, counts)}
-    logger.info(f"Batch label histogram: {hist}")
-
-    logger.info("✅ DataLoader sanity check passed.")
-
-
-# ==================================================
 if __name__ == "__main__":
     import argparse
     from collections import Counter
@@ -497,7 +495,11 @@ if __name__ == "__main__":
     cnv_int = KermanyLabel.CNV.value
     normal_int = KermanyLabel.NORMAL.value
 
-    def _name(label_int: int) -> str:
+    def _name(label_int: int, loader_instance=None) -> str:
+        if loader_instance and loader_instance.label_remap is not None:
+            # Create an inverse map: {contiguous_index: original_enum_value}
+            inv_map = {v: k for k, v in loader_instance.label_remap.items()}
+            label_int = inv_map.get(label_int, label_int)
         return KermanyLabel(int(label_int)).name
 
     # ----------------------------------------------------------
@@ -520,7 +522,7 @@ if __name__ == "__main__":
     n_normal_before = base_counts.get(normal_int, 0)
     n_cnv_before = base_counts.get(cnv_int, 0)
     for lbl in sorted(base_counts):
-        logger.info(f"  {_name(lbl):>8} (id={lbl}): {base_counts[lbl]}")
+        logger.info(f"  {_name(lbl, baseline):>8} (id={lbl}): {base_counts[lbl]}")
     logger.info(f"  TOTAL train rows: {len(base_labels)}")
 
     # ----------------------------------------------------------
@@ -535,8 +537,12 @@ if __name__ == "__main__":
         normal_fraction=args.normal_fraction,
         seed=args.seed,
         drop_last=False,
+        remap_to_contiguous=True,
     )
     train_loader, val_loader, test_loader = loader.build_dataloaders()
+
+    if loader.label_remap is not None:
+        normal_int = loader.label_remap[normal_int]
 
     train_labels = loader.train_dataset.get_labels()
     counts = Counter(int(l) for l in train_labels)
@@ -547,7 +553,7 @@ if __name__ == "__main__":
     logger.info("--- TRAIN class ratios ---")
     for lbl in sorted(counts):
         ratio = counts[lbl] / total if total else 0.0
-        logger.info(f"  {_name(lbl):>8} (id={lbl}): {counts[lbl]:>6}  ({ratio:.2%})")
+        logger.info(f"  {_name(lbl, loader):>8} (id={lbl}): {counts[lbl]:>6}  ({ratio:.2%})")
     logger.info(f"  TOTAL train rows: {total}")
 
     # ----- CHECK 1: no CNV anywhere across all three splits -----
@@ -558,7 +564,7 @@ if __name__ == "__main__":
         ("val", loader.val_dataset),
         ("test", loader.test_dataset),
     ]:
-        n_cnv = int((ds.get_labels() == cnv_int).sum())
+        n_cnv = int((ds.data["label_int"] == KermanyLabel.CNV.value).sum())
         cnv_found = cnv_found or (n_cnv > 0)
         status = "FAIL" if n_cnv > 0 else "ok"
         logger.info(f"  {split_name}: CNV count = {n_cnv}  [{status}]")

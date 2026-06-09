@@ -23,10 +23,7 @@ from experiments.category_discovery.cd_src.cd_trainer import seed_all
 # CONFIGURATION DICTIONARY
 # ==========================================
 EXPERIMENTS_TO_EVAL = {
-    # "EucViT_CD": "results/EucViT_CD/pretrain/category_discovery/models/best_model.pt",
-    # "SphViT_CD": "results/SphViT_CD/pretrain/category_discovery/models/best_model.pt",
-    "HypViT_CD": "results/HypViT_CD/pretrain/category_discovery/models/best_model.pt",
-    # "HypViT_CD_pretrainedOCTHeavy": "results/HypViT_CD_PretrainedHypViT_OCTHeavyInSupervised/pretrain/category_discovery/models/best_model.pt",
+    "HypViT": "results/HypViT/pretrain/category_discovery/models/best_model.pt",
 }
 # ==========================================
 # ==========================================
