@@ -10,9 +10,18 @@ echo "🚀 Starting Experiment Suite..."
 
 echo " Starting Category Discovery Finetune Experiment Suite..."
 
-python run_finetune_category_discovery.py experiment=HypViT_CD \
+python -m experiments.category_discovery_v1.run_finetune \
+    experiment=HypViT_CD \
     fast_dev_run=True \
     model=vit \
     space=hyperbolic \
     optimizer.lr=1e-4 \
-    optimizer.riemannian=False
+    optimizer.riemannian=False \
+    +loss.temperature=1.0 \
+    +loss.sup_con_weight=0.35 \
+    +loss.n_views=2 \
+    +loss.hyper_start_epoch=0 \
+    +loss.hyper_end_epoch=200 \
+    +loss.hyper_max_weight=1.0 \
+    +loss.contrast_unlabel_only=False \
+    +model.grad_from_block=null \

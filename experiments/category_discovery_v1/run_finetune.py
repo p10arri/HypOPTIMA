@@ -98,8 +98,9 @@ def main(cfg: DictConfig):
         cfg.trainer.eval_frequency = 1
         cfg.trainer.early_stopping_patience = None
         # shrink batch on the underlying builders (joint loader reads these)
-        cfg.data.batch_size = 2
+        cfg.data.batch_size = 8
         cfg.data.num_workers = 0
+        cfg.trainer.max_steps_per_epoch = 5
 
 
     os.makedirs(cfg.logs_path, exist_ok=True)

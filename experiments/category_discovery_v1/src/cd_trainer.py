@@ -134,7 +134,7 @@ class CategoryDiscoveryTrainer:
             wandb.define_metric(self.prefix_globalstep)
             wandb.define_metric(self.prefix_epoch)
             wandb.define_metric(f"{self.log_prefix}train/*", step_metric=self.prefix_globalstep)
-            wandb.define_metric(f"{self.log_prefix}eval/*", step_metric="epoch")
+            wandb.define_metric(f"{self.log_prefix}eval/*", step_metric=self.prefix_epoch)
             return
         
         wandb.init(
@@ -342,18 +342,21 @@ class CategoryDiscoveryTrainer:
             }
 
             for k, v in list(eval_metrics.items()):
-                # Log Confusion Matrix
                 if "confusion_matrix" in k:
-                    wandb_logs[f"{self.log_prefix}eval/conf_mat"] = wandb.plot.confusion_matrix(
-                        probs=None,
-                        y_true = eval_metrics.pop("raw_y_true"), # Remove from dict so it's not logged as raw data
-                        preds = eval_metrics.pop("raw_y_pred"),
-                        class_names = KermanyLabel.class_names() -1 
-                    )
-                else:
-                    wandb_logs[f"{self.log_prefix}{k}"] = v
-
-            wandb.log(wandb_logs)
+                    if "raw_y_true" in eval_metrics and "raw_y_pred" in eval_metrics:
+                        wandb_logs[f"{self.log_prefix}eval/conf_mat"] = wandb.plot.confusion_matrix(
+                            probs=None,
+                            y_true=eval_metrics["raw_y_true"],
+                            preds=eval_metrics["raw_y_pred"],
+                            class_names=KermanyLabel.class_names_NoCNV(),
+                        )
+                    # don't log the raw cm array itself
+                    continue
+                if k in ("raw_y_true", "raw_y_pred"):
+                    continue
+                if isinstance(v, np.ndarray):
+                    continue
+                wandb_logs[f"{self.log_prefix}{k}"] = v
 
         logger.info(f"Epoch {self.current_epoch} | Eval Score ({self.training_mode.name}) {metric_name}= {score:.4f}")
         is_best = self.save_checkpoint(score)
@@ -654,7 +657,7 @@ class CategoryDiscoveryTrainer:
         start_epoch = self.current_epoch
         total_iters = (num_epochs - start_epoch) * len(self.train_loader)
         progress_bar = tqdm(total=total_iters, desc=f"[{self.training_stage.upper()}]", dynamic_ncols=True)
-
+        
         for epoch in range(start_epoch, num_epochs):
             self.current_epoch = epoch
             epoch_loss = 0.0
