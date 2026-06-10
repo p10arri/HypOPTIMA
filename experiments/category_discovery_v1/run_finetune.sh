@@ -26,6 +26,10 @@ python -m experiments.category_discovery_v1.run_finetune \
     +loss.hyper_max_weight=1.0 \
     +loss.contrast_unlabel_only=False \
     +model.grad_from_block=null \
+    +model.mlp_projector=True \
+    +model.mlp_dim=256 \
+    +model.head_hidden_dim=2048 \
+    +model.head_n_layers=3 \
 
 python -m experiments.category_discovery_v1.run_finetune \
     experiment=HypViT_Kermany \
@@ -43,6 +47,10 @@ python -m experiments.category_discovery_v1.run_finetune \
     +loss.hyper_max_weight=1.0 \
     +loss.contrast_unlabel_only=False \
     +model.grad_from_block=null \
+    +model.mlp_projector=True \
+    +model.mlp_dim=256 \
+    +model.head_hidden_dim=2048 \
+    +model.head_n_layers=3 \
 
 python -m experiments.category_discovery_v1.run_finetune \
     experiment=EucViT_CD \
@@ -60,6 +68,10 @@ python -m experiments.category_discovery_v1.run_finetune \
     +loss.hyper_max_weight=1.0 \
     +loss.contrast_unlabel_only=False \
     +model.grad_from_block=null \
+    +model.mlp_projector=True \
+    +model.mlp_dim=256 \
+    +model.head_hidden_dim=2048 \
+    +model.head_n_layers=3 \
 
 python -m experiments.category_discovery_v1.run_finetune \
     experiment=SphViT_CD \
@@ -77,3 +89,7 @@ python -m experiments.category_discovery_v1.run_finetune \
     +loss.hyper_max_weight=1.0 \
     +loss.contrast_unlabel_only=False \
     +model.grad_from_block=null \
+    +model.mlp_projector=True \
+    +model.mlp_dim=256 \
+    +model.head_hidden_dim=2048 \
+    +model.head_n_layers=3 \

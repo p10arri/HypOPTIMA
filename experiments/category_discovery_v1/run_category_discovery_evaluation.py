@@ -115,6 +115,8 @@ def run_cd_evaluation(
         exclude_cnv=False,
         normal_fraction=0.5,
         remap_to_contiguous=False,
+        split_fraction=0.5, # 50% per class
+        split_half="second", # only -> second half of every class
     )
 
     cd_loader = OCTCategoryDiscoveryLoader(

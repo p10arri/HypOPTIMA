@@ -263,6 +263,8 @@ class KermanyDatasetLoader:
         normal_fraction: float = 0.5,
         seed: int = 42,
         remap_to_contiguous: bool = False,
+        split_fraction: float = 0.5,           # FIX: fraction of each class kept (per half)
+        split_half: Optional[str] = None,      # FIX: "first" (pretrain) | "second" (finetune) | None (no split, legacy)
     ):
         self.base_dir = Path(base_dir)
         self.batch_size = batch_size
@@ -278,12 +280,59 @@ class KermanyDatasetLoader:
         self.remap_to_contiguous = remap_to_contiguous
         self.label_remap = None
 
+        # half-split config
+        self.split_fraction = float(split_fraction)
+        self.split_half = split_half
+        if split_half not in (None, "first", "second"):
+            raise ValueError(
+                f"split_half must be None, 'first', or 'second', got {split_half!r}"
+            )
+        
         self.train_dataset = None
         self.val_dataset = None
         self.test_dataset = None
 
+    # def _filter_split(self, df: pd.DataFrame, split_name: str) -> pd.DataFrame:
+    #     """Drop CNV and downsample NORMAL to `normal_fraction`. Returns a fresh DataFrame."""
+    #     df = df.copy()
+    #     n_before = len(df)
+
+    #     cnv_int = KermanyLabel.CNV.value
+    #     normal_int = KermanyLabel.NORMAL.value
+
+    #     # Remove CNV entirely
+    #     n_cnv = 0
+    #     if self.exclude_cnv:
+    #         n_cnv = int((df["label_int"] == cnv_int).sum())
+    #         df = df[df["label_int"] != cnv_int]
+
+    #     # Mask normal_fraction% of NORMAL
+    #     normal_mask = df["label_int"] == normal_int
+    #     n_normal_before = int(normal_mask.sum())
+    #     if 0.0 <= self.normal_fraction < 1.0 and n_normal_before > 0:
+    #         normal_rows = df[normal_mask]
+    #         keep_n = int(round(n_normal_before * self.normal_fraction))
+    #         normal_keep = normal_rows.sample(
+    #             n=keep_n, random_state=self.seed, replace=False
+    #         )
+    #         df = pd.concat([df[~normal_mask], normal_keep], ignore_index=True)
+
+    #     df = df.sample(frac=1.0, random_state=self.seed).reset_index(drop=True)
+
+    #     logger.info(
+    #         f"[KermanyDatasetLoader] {split_name}: {n_before} -> {len(df)} rows "
+    #         f"(removed CNV={n_cnv}, NORMAL {n_normal_before} -> "
+    #         f"{int((df['label_int'] == normal_int).sum())})"
+    #     )
+    #     return df
     def _filter_split(self, df: pd.DataFrame, split_name: str) -> pd.DataFrame:
-        """Drop CNV and downsample NORMAL to `normal_fraction`. Returns a fresh DataFrame."""
+        """
+        FIX: Drop CNV, then split EVERY remaining class 50/50 deterministically.
+             Returns the half selected by self.split_half:
+               - "first"  -> pretraining half
+               - "second" -> finetuning half
+               - None     -> legacy behaviour (no halving; only NORMAL downsampled)
+        """
         df = df.copy()
         n_before = len(df)
 
@@ -296,25 +345,44 @@ class KermanyDatasetLoader:
             n_cnv = int((df["label_int"] == cnv_int).sum())
             df = df[df["label_int"] != cnv_int]
 
-        # Mask normal_fraction% of NORMAL
-        normal_mask = df["label_int"] == normal_int
-        n_normal_before = int(normal_mask.sum())
-        if 0.0 <= self.normal_fraction < 1.0 and n_normal_before > 0:
-            normal_rows = df[normal_mask]
-            keep_n = int(round(n_normal_before * self.normal_fraction))
-            normal_keep = normal_rows.sample(
-                n=keep_n, random_state=self.seed, replace=False
+        # Preserve old NORMAL-only downsampling when no half requested
+        if self.split_half is None:
+            normal_mask = df["label_int"] == normal_int
+            n_normal_before = int(normal_mask.sum())
+            if 0.0 <= self.normal_fraction < 1.0 and n_normal_before > 0:
+                normal_rows = df[normal_mask]
+                keep_n = int(round(n_normal_before * self.normal_fraction))
+                normal_keep = normal_rows.sample(
+                    n=keep_n, random_state=self.seed, replace=False
+                )
+                df = pd.concat([df[~normal_mask], normal_keep], ignore_index=True)
+            df = df.sample(frac=1.0, random_state=self.seed).reset_index(drop=True)
+            logger.info(
+                f"[KermanyDatasetLoader] {split_name} (legacy): {n_before} -> {len(df)} "
+                f"(removed CNV={n_cnv})"
             )
-            df = pd.concat([df[~normal_mask], normal_keep], ignore_index=True)
+            return df
 
-        df = df.sample(frac=1.0, random_state=self.seed).reset_index(drop=True)
+        # Per-class deterministic 50/50 partition for every retained class
+        first_parts, second_parts = [], []
+        for cls, grp in df.groupby("label_int"):
+            grp_shuffled = grp.sample(frac=1.0, random_state=self.seed).reset_index(drop=True)
+            cut = int(round(len(grp_shuffled) * self.split_fraction))
+            first_parts.append(grp_shuffled.iloc[:cut])
+            second_parts.append(grp_shuffled.iloc[cut:])
+
+        first_df = pd.concat(first_parts, ignore_index=True)
+        second_df = pd.concat(second_parts, ignore_index=True)
+
+        df_chosen = first_df if self.split_half == "first" else second_df
+        df_chosen = df_chosen.sample(frac=1.0, random_state=self.seed).reset_index(drop=True)
 
         logger.info(
-            f"[KermanyDatasetLoader] {split_name}: {n_before} -> {len(df)} rows "
-            f"(removed CNV={n_cnv}, NORMAL {n_normal_before} -> "
-            f"{int((df['label_int'] == normal_int).sum())})"
+            f"[KermanyDatasetLoader] {split_name}: {n_before} -> {len(df_chosen)} rows "
+            f"(removed CNV={n_cnv}, half='{self.split_half}', "
+            f"first={len(first_df)} second={len(second_df)})"
         )
-        return df
+        return df_chosen
     
     def load_csvs(self):
         dfs = {

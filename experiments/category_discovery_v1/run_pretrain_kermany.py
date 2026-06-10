@@ -52,6 +52,8 @@ def main(cfg: DictConfig):
         normal_fraction=0.5,
         seed=cfg.seed,
         remap_to_contiguous=True,
+        split_fraction=0.5, # 50% per class
+        split_half="first", # pretraining -> first half of every class
         )
     
     train_ds, val_ds, _ = loader.build_datasets()
