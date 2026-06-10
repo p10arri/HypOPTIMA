@@ -35,7 +35,7 @@ EXPERIMENTS_TO_EVAL = {
     "HypViT_CD_finetuned": "results/HypViT_CD/pretrain/category_discovery_finetune/models/best_model.pt",
     "HypViT_Kermany_finetuned": "results/HypViT_Kermany/pretrain/category_discovery_finetune/models/best_model.pt",
 }
-TEST_FULL =True # If False only the test split is fitted
+TEST_FULL = False # If False only the test split is fitted
 
 # ==========================================
 # ==========================================

@@ -179,8 +179,9 @@ class CategoryDiscoveryVisualizer(Visualizer):
         min_vals, max_vals = None, None
         if self.space == Space.HYPERBOLIC:
             embs_2d = self.project_to_poincare(embs_2d)
-            boundary_radius = 1.0 / np.sqrt(self.hyp_c)
-            self._setup_circular_boundary(ax, radius=boundary_radius)
+            # boundary_radius = 1.0 / np.sqrt(self.hyp_c)
+            zoom_radius = np.max(np.linalg.norm(embs_2d, axis=1))
+            self._setup_circular_boundary(ax, radius=zoom_radius)
         elif self.space == Space.SPHERICAL:
             min_vals, max_vals = embs_2d.min(axis=0, keepdims=True), embs_2d.max(axis=0, keepdims=True)
             embs_2d = 2 * (embs_2d - min_vals) / (max_vals - min_vals + 1e-8) - 1
