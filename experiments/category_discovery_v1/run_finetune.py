@@ -67,10 +67,13 @@ def load_pretrained_backbone_projector(model, ckpt_path: Path):
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     state = ckpt["model_state_dict"] if "model_state_dict" in ckpt else ckpt
 
-    filtered = {k: v for k, v in state.items() if k.startswith(("backbone.", "projector."))}
-    missing, unexpected = model.load_state_dict(filtered, strict=False)
-    logger.info(f"[finetune] loaded {len(filtered)} tensors | "
+    # keep only backbone weights (Projector has no weights in Contrastive Learning)
+    backbone_state = {k: v for k, v in state.items() if k.startswith("backbone.")}
+
+    missing, unexpected = model.load_state_dict(backbone_state, strict=False)
+    logger.info(f"[eval] loaded {len(backbone_state)} backbone tensors | "
                 f"missing={len(missing)} unexpected={len(unexpected)}")
+    
     if unexpected:
         logger.warning(f"[finetune] unexpected keys (ignored): {unexpected[:5]}"
                         f"{'...' if len(unexpected) > 5 else ''}")
@@ -147,9 +150,6 @@ def main(cfg: DictConfig):
 
     # Model
     model = build_model_cd(cfg)
-    print(model)
-
-    exit()
 
     # Load + freeze pretrained weights (keyed by experiment name)
     pretrain_path = resolve_pretrain_path(cfg)
