@@ -222,6 +222,13 @@ class CategoryDiscoveryVisualizer(Visualizer):
             centroid_labels: Optional[np.ndarray] = None,
             title: str = "AMD Grouped Projection",
         ):
+
+        # Merge AMD sub-class centroids
+        if centroids_high is not None and centroid_labels is not None:
+            centroids_high, centroid_labels = self._merge_amd_centroids(
+                centroids_high, centroid_labels
+            )
+
         embs_2d, centroids_2d = self._project_data_and_centroids_together(embs, centroids_high)
         fig, ax = plt.subplots(figsize=(12, 10))
 
@@ -260,3 +267,61 @@ class CategoryDiscoveryVisualizer(Visualizer):
             palette=self.custom_palette, min_vals=min_vals, max_vals=max_vals,
         )
         self._finalize_plot(ax, path, title)
+
+    def _merge_amd_centroids(
+            self,
+            centroids_high: np.ndarray,
+            centroid_labels: np.ndarray,
+        ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Merge centroids whose class names belong to the AMD group into a single
+        centroid (geometry-aware mean), keeping all non-AMD centroids untouched.
+        Returns (new_centroids_high, new_centroid_labels).
+        """
+        to_merge = self.amd_group_labels  # ["CNV1","CNV2","CNV3","GA","IAMD"]
+
+        amd_mask = []
+        amd_group_id = None
+        for lbl in centroid_labels:
+            name = UnifiedLabelMap.get_label_name(int(lbl))
+            if name == "NORMAL_NEW":
+                name = "HEALTHY_NEW"
+            is_amd = name.upper() in to_merge
+            amd_mask.append(is_amd)
+            if is_amd and amd_group_id is None:
+                amd_group_id = int(lbl)
+        amd_mask = np.asarray(amd_mask, dtype=bool)
+
+        # No AMD subtypes present -> nothing to merge
+        if not np.any(amd_mask):
+            return centroids_high, centroid_labels
+
+        non_amd_centroids = centroids_high[~amd_mask]
+        non_amd_labels = centroid_labels[~amd_mask]
+
+        amd_points = centroids_high[amd_mask]
+
+        # Geometry-aware mean of the AMD centroids
+        if self.space == Space.EUCLIDEAN:
+            merged = amd_points.mean(axis=0)
+        elif self.space == Space.SPHERICAL:
+            mean_vec = amd_points.mean(axis=0)
+            merged = mean_vec / (np.linalg.norm(mean_vec) + 1e-9)
+        elif self.space == Space.HYPERBOLIC:
+            pts_t = torch.tensor(amd_points, dtype=torch.float32)
+            mu = pts_t[0].clone()
+            for _ in range(10):
+                tangent = self.manifold.logmap(mu.unsqueeze(0), pts_t)
+                grad = tangent.mean(dim=0)
+                mu_next = self.manifold.projx(self.manifold.expmap(mu, grad))
+                if self.manifold.dist(mu.unsqueeze(0), mu_next.unsqueeze(0)).mean().item() < 1e-5:
+                    mu = mu_next
+                    break
+                mu = mu_next
+            merged = mu.cpu().numpy()
+        else:
+            merged = amd_points.mean(axis=0)
+
+        new_centroids = np.vstack([non_amd_centroids, merged[None, :]])
+        new_labels = np.concatenate([non_amd_labels, np.array([amd_group_id])])
+        return new_centroids, new_labels
