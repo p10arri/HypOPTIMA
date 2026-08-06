@@ -172,6 +172,8 @@ class CategoryDiscoveryLoss(nn.Module):
         n_epochs: int,
         temperature: float = 1.0,
         sup_temperature: float = 0.07,
+        distance_temperature: Optional[float] = None,
+        distance_sup_temperature: Optional[float] = None,
         sup_con_weight: float = 0.5,
         n_views: int = 2,
         hyper_start_epoch: int = 0,
@@ -185,21 +187,26 @@ class CategoryDiscoveryLoss(nn.Module):
         self.curvature = curvature
         self.n_views = n_views
         self.temperature = temperature
+        self.sup_temperature = sup_temperature
         self.sup_con_weight = sup_con_weight
         self.hyper_start_epoch = hyper_start_epoch
         self.hyper_end_epoch = hyper_end_epoch
         self.hyper_max_weight = hyper_max_weight
         self.contrast_unlabel_only = contrast_unlabel_only
 
+        # Distance branch: falls back to the angle-branch values if not set,
+        self.distance_temperature = distance_temperature if distance_temperature is not None else temperature
+        self.distance_sup_temperature = distance_sup_temperature if distance_sup_temperature is not None else sup_temperature
+
         # The reference always uses both geometries (hyperbolic distance + angle).
         # Manifold is needed for the distance branch regardless of `space`.
         self.manifold = PoincareBall(c=curvature)
 
         self.sup_con_distance = SupConLoss(
-            temperature=sup_temperature, hyper=True, curvature=curvature
+            temperature=self.distance_sup_temperature, hyper=True, curvature=curvature
         )
         self.sup_con_angle = SupConLoss(
-            temperature=sup_temperature, hyper=False, curvature=curvature
+            temperature=self.sup_temperature, hyper=False, curvature=curvature
         )
         self.ce = nn.CrossEntropyLoss()
 
@@ -213,7 +220,9 @@ class CategoryDiscoveryLoss(nn.Module):
             f"[CategoryDiscoveryLoss] HypGCD contrastive | c={curvature} "
             f"sup_con_weight={sup_con_weight} "
             f"lambda_distance ramp {hyper_start_epoch}->{hyper_end_epoch} "
-            f"max={hyper_max_weight} contrast_unlabel_only={contrast_unlabel_only}"
+            f"max={hyper_max_weight} contrast_unlabel_only={contrast_unlabel_only} | "
+            f"temperature(angle)={self.temperature} sup_temperature(angle)={self.sup_temperature} | "
+            f"temperature(distance)={self.distance_temperature} sup_temperature(distance)={self.distance_sup_temperature}"
         )
 
     def _lambda_distance(self, epoch: int) -> float:
@@ -229,11 +238,13 @@ class CategoryDiscoveryLoss(nn.Module):
         sup_labels: torch.Tensor,     # [B_lab]
         hyper: bool,
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
+
+
         # Unsupervised InfoNCE
         logits, targets = info_nce_logits(
             features=con_feats,
             n_views=self.n_views,
-            temperature=self.temperature,
+            temperature=self.distance_temperature if hyper else self.temperature,
             hyper=hyper,
             curvature=self.curvature,
             manifold=self.manifold,
@@ -250,6 +261,7 @@ class CategoryDiscoveryLoss(nn.Module):
             f"loss/unsup_{tag}": unsup.item(),
             f"loss/sup_{tag}": sup.item(),
         }
+
         return loss, stats
 
     def forward(
@@ -266,6 +278,20 @@ class CategoryDiscoveryLoss(nn.Module):
         within a single view (length B_total).
         """
         mask_lab = mask_lab.bool()
+
+        # Guard against identical labeled views
+        if mask_lab.any() and not getattr(self, "_view_check_done", False):
+            with torch.no_grad():
+                view_diff = (z1[mask_lab] - z2[mask_lab]).abs().mean()
+            if view_diff < 1e-6:
+                logger.warning(
+                    f"[CategoryDiscoveryLoss] labeled view1/view2 embeddings are "
+                    f"(near-)identical (mean abs diff={view_diff.item():.2e}). "
+                    f"SupCon on labeled data is only seeing trivial positive "
+                    f"pairs — check that the labeled dataloader produces two "
+                    f"independently augmented views."
+                )
+            self._view_check_done = True
 
         # Stack views like the reference: features = cat([view1, view2]) -> [2B, D]
         features = torch.cat([z1, z2], dim=0)

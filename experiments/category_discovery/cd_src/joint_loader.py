@@ -12,7 +12,7 @@ from torchvision import transforms
 
 from src.data.dataset_builder import NineClassesDatasetLoader
 from experiments.category_discovery.cd_src.kermany_dataset_builder import KermanyDatasetLoader
-from experiments.category_discovery.cd_src.cd_sampler import CDWeightedRandomSampler, CDAllClassesKSampler
+from HypOPTIMA.experiments.category_discovery_v1.src.cd_sampler import CDWeightedRandomSampler, CDAllClassesKSampler
 from src.utils.enums import UnifiedLabelMap
 
 class AugmentationDatasetWrapper(torch.utils.data.Dataset):

@@ -2,7 +2,7 @@
 name: oct_heavy
 _transform_class_: "OCTHeavyAugmentations"
 
-# variant: superheavy
+# variant: strong
 
 parameters:
   image_size: ${data.image_size}

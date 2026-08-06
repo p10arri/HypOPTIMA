@@ -50,7 +50,32 @@ class MLPProjectionHead(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.mlp(x)
-    
+
+class BottleneckGeometricProjector(nn.Module):
+    """
+    Wraps an MLP bottleneck head + a geometric (e.g. Poincare) .
+    """
+    def __init__(self, mlp_head: nn.Module, geometric_projector: nn.Module):
+        super().__init__()
+        self.mlp_head = mlp_head
+        self.geometric_projector = geometric_projector
+        self._last_bottleneck: Optional[torch.Tensor] = None
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        bottleneck = self.mlp_head(x)
+        self._last_bottleneck = bottleneck
+        return self.geometric_projector(bottleneck)
+
+    @property
+    def last_bottleneck(self) -> torch.Tensor:
+        if self._last_bottleneck is None:
+            raise RuntimeError(
+                "[BottleneckGeometricProjector] no forward pass has been run yet "
+                "— call the model/projector before reading last_bottleneck."
+            )
+        return self._last_bottleneck
+
+
 
 def build_model_cd(cfg) -> nn.Module:
     backbone = Transformer(
@@ -78,7 +103,7 @@ def build_model_cd(cfg) -> nn.Module:
             n_layers=cfg.model.get("head_n_layers", 3),
         )
 
-        projector = nn.Sequential(mlp_head, projector)
+        projector = BottleneckGeometricProjector(mlp_head, projector)
         logger.info(
             f"[build_model_cd] backbone_dim={backbone_dim} -> "
             f"MLP head -> bottleneck={bottleneck_dim} -> {space_type.value} map"

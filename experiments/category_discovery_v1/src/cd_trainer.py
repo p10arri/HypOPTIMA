@@ -78,12 +78,19 @@ class CategoryDiscoveryTrainer:
         else:
             num_total = UnifiedLabelMap.num_classes()
             num_known = len(UnifiedLabelMap.get_known_labels())
+            old_probe_fraction = OmegaConf.select(cfg, "eval.old_probe_fraction", default=0.5)
+            probe_seed = OmegaConf.select(cfg, "eval.probe_seed", default=0)
+            cluster_on_features = OmegaConf.select(cfg, "eval.cluster_on_features", default=False)
+
             self.cd_evaluator = CategoryDiscoveryEvaluator(
                 device=self.device,
                 num_known_classes=num_known,
                 num_total_classes=num_total,
                 space=self.space,
                 curvature=self.curvature if self.curvature else 0.0,
+                cluster_on_features = cluster_on_features,
+                old_probe_fraction=old_probe_fraction,
+                probe_seed=probe_seed,
             )
 
  
@@ -183,7 +190,7 @@ class CategoryDiscoveryTrainer:
                 lr = init_lr * (epoch + 1) / warmup_epochs
             else:
                 # Cosine decay with floor
-                min_lr = init_lr * 0.001
+                min_lr = init_lr * 0.05 #0.001
                 decay_ratio = 0.5 * (1.0 + math.cos(math.pi * (epoch - warmup_epochs) / (max_epoch - warmup_epochs)))
                 lr = min_lr + (init_lr - min_lr) * decay_ratio
 
@@ -509,10 +516,18 @@ class CategoryDiscoveryTrainer:
         x_u1 = unlabeled_batch["img"][0]
         x_u2 = unlabeled_batch["img"][1]
 
-        if isinstance(x_l, (list, tuple)):
-            x_l1, x_l2 = x_l[0], x_l[1]
-        else:
-            x_l1 = x_l2 = x_l  # single labeled view reused across both streams
+        if not isinstance(x_l, (list, tuple)) or len(x_l) != 2:
+            raise ValueError(
+                f"[_train_step_joint] labeled_batch['img'] must be a 2-view list/tuple "
+                f"(got {type(x_l)}). Set two_views=True on train_aug_labeled in "
+                f"run_finetune.py."
+            )
+        x_l1, x_l2 = x_l[0], x_l[1]
+
+        # if isinstance(x_l, (list, tuple)):
+        #     x_l1, x_l2 = x_l[0], x_l[1]
+        # else:
+        #     x_l1 = x_l2 = x_l  # single labeled view reused across both streams
 
         self.optimizer.zero_grad()
 
@@ -557,46 +572,80 @@ class CategoryDiscoveryTrainer:
             emb_norm_l = torch.norm(z_l1, dim=-1).mean().item()
             emb_norm_u = torch.norm(z_u1, dim=-1).mean().item()
 
+            # DEBUG
+            c = self.curvature if self.curvature else 1e-9
+            radius = 1.0 / math.sqrt(c)
+            all_norms = torch.cat([
+                torch.norm(z_l1, dim=-1), torch.norm(z_u1, dim=-1)
+            ])
+            max_norm = all_norms.max().item()
+            lambda_vals = 2.0 / (1.0 - c * all_norms.pow(2).clamp(max=1.0 / c - 1e-6))
+
         stats.update({
             "embedding_norm_labeled": emb_norm_l,
             "embedding_norm_unlabeled": emb_norm_u,
             "grad_norm": grad_norm.item() if torch.is_tensor(grad_norm) else grad_norm,
+            "embedding_max_norm": max_norm,
+            "embedding_max_norm_frac_of_radius": max_norm / radius,# >0.85-0.9 the danger zone
+            "conformal_factor_mean": lambda_vals.mean().item(),
+            "conformal_factor_max": lambda_vals.max().item(),
         })
         return loss.item(), stats
-    
-    def _set_backbone_finetune(self, grad_from_block: Optional[int]):
+
+    @staticmethod
+    def set_backbone_finetune(model: nn.Module, grad_from_block: Optional[int]):
         """
-        GCD-style partial finetune: freeze the backbone except the last
-        `grad_from_block` transformer blocks. Projector (and classifier if any)
-        stay trainable. If grad_from_block is None, train everything.
+       If grad_from_block is None: full finetune, every parameter trainable.
+
+        If grad_from_block is an int: unfreezes the LAST `grad_from_block`
+        transformer blocks of the backbone. Projector (and classifier, if present) always stay trainable
         """
         if grad_from_block is None:
-            self.model.requires_grad_(True)
+            model.requires_grad_(True)
             logger.info("[finetune] Full finetune — all parameters trainable.")
             return
 
-        # Freeze backbone, then unfreeze deep blocks.
-        for p in self.model.backbone.parameters():
-            p.requires_grad = False
+        model.backbone.requires_grad_(False)
 
-        for name, p in self.model.backbone.named_parameters():
-            if "block" in name:
-                try:
-                    block_num = int(name.split("block")[1].split(".")[1])
-                except (IndexError, ValueError):
-                    continue
-                if block_num >= grad_from_block:
-                    p.requires_grad = True
+        block_params_by_index: Dict[int, List[torch.nn.Parameter]] = {}
+        for name, p in model.backbone.named_parameters():
+            if "block" not in name:
+                continue
+            try:
+                block_num = int(name.split("block")[1].split(".")[1])
+            except (IndexError, ValueError):
+                continue
+            block_params_by_index.setdefault(block_num, []).append(p)
 
-        # Projector always trainable # NOTE: Projector has no params, left as general implementation
-        if getattr(self.model, "projector", None) is not None:
-            self.model.projector.requires_grad_(True)
+        if not block_params_by_index:
+            logger.warning(
+                "[finetune] grad_from_block set but no 'block{i}.' parameters were "
+                "found on the backbone -- nothing was unfrozen besides the projector."
+            )
+        else:
+            num_blocks = max(block_params_by_index) + 1
+            n_unfreeze = max(0, min(grad_from_block, num_blocks))
+            unfreeze_from_index = num_blocks - n_unfreeze
 
-        n_train = sum(p.requires_grad for p in self.model.parameters())
-        logger.info(
-            f"[finetune] grad_from_block={grad_from_block} | "
-            f"trainable tensors={n_train}"
-        )
+            for block_num, params in block_params_by_index.items():
+                if block_num >= unfreeze_from_index:
+                    for p in params:
+                        p.requires_grad = True
+
+            logger.info(
+                f"[finetune] backbone has {num_blocks} block(s); unfreezing the LAST "
+                f"{n_unfreeze} (block index {unfreeze_from_index} through {num_blocks - 1}), "
+                f"rest of the backbone stays frozen."
+            )
+
+        if getattr(model, "projector", None) is not None:
+            model.projector.requires_grad_(True)
+        if getattr(model, "classifier", None) is not None:
+            model.classifier.requires_grad_(True)
+
+        n_train = sum(p.requires_grad for p in model.parameters())
+        logger.info(f"[finetune] grad_from_block={grad_from_block} (last-N-blocks mode) | "
+                    f"trainable tensors={n_train}")
  
     @torch.no_grad()
     def evaluate_cd(self) -> Tuple[float, bool]:
@@ -609,7 +658,12 @@ class CategoryDiscoveryTrainer:
 
         eval_metrics = self.cd_evaluator.run(model=self.model, loader=self.eval_loader)
 
-        score = eval_metrics.get("emb/balanced_accuracy_all", None)
+        # score = eval_metrics.get("emb/balanced_accuracy_all", None)
+        old_weight = OmegaConf.select(self.cfg, "eval.old_weight", default=0.5)
+        acc_old_probe = eval_metrics.get("emb/balanced_accuracy_old", 0.0)
+        acc_new = eval_metrics.get("emb/balanced_accuracy_new", 0.0)
+        score = old_weight * acc_old_probe + (1.0 - old_weight) * acc_new
+
         if score is None:
             logger.warning("[FINETUNE] no 'emb/balanced_accuracy_all' in metrics — defaulting to 0.0")
             score = 0.0
@@ -623,8 +677,21 @@ class CategoryDiscoveryTrainer:
                 **{f"{self.log_prefix}{k}": v for k, v in loggable.items()},
             })
 
+        # logger.info(
+        #     f"[FINETUNE Eval] Epoch {self.current_epoch} | "
+        #     f"BAL all/old/new: "
+        #     f"{eval_metrics.get('emb/balanced_accuracy_all', 0):.4f}/"
+        #     f"{eval_metrics.get('emb/balanced_accuracy_old', 0):.4f}/"
+        #     f"{eval_metrics.get('emb/balanced_accuracy_new', 0):.4f} | "
+        #     f"ACC all/old/new: "
+        #     f"{eval_metrics.get('emb/eval/cluster_acc_all', 0):.4f}/"
+        #     f"{eval_metrics.get('emb/eval/cluster_acc_old', 0):.4f}/"
+        #     f"{eval_metrics.get('emb/eval/cluster_acc_new', 0):.4f}"
+        # )
         logger.info(
             f"[FINETUNE Eval] Epoch {self.current_epoch} | "
+            f"SELECTION SCORE={score:.4f} (old_weight={old_weight}, "
+            f"old_probe={acc_old_probe:.4f}, new={acc_new:.4f}) | "
             f"BAL all/old/new: "
             f"{eval_metrics.get('emb/balanced_accuracy_all', 0):.4f}/"
             f"{eval_metrics.get('emb/balanced_accuracy_old', 0):.4f}/"
@@ -634,10 +701,12 @@ class CategoryDiscoveryTrainer:
             f"{eval_metrics.get('emb/eval/cluster_acc_old', 0):.4f}/"
             f"{eval_metrics.get('emb/eval/cluster_acc_new', 0):.4f}"
         )
+                
 
         is_best = self.save_checkpoint(score)
         self.model.train()
         return score, is_best
+    
     
     def finetune(self, num_epochs: Optional[int] = None, finish_wandb_run: bool = True):
         """Joint CD finetuning with proper backbone freezing."""
@@ -645,7 +714,7 @@ class CategoryDiscoveryTrainer:
         logger.info(">>> STARTING CATEGORY-DISCOVERY FINETUNING")
 
         grad_from_block = OmegaConf.select(self.cfg, "model.grad_from_block", default=None)
-        self._set_backbone_finetune(grad_from_block)
+        self.set_backbone_finetune(self.model, grad_from_block)
 
         if self.resume_from:
             ckpt = self.model_save_path / "latest_model.pt"

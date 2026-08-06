@@ -10,9 +10,6 @@ from src.utils.enums import Space, UnifiedLabelMap
 from experiments.category_discovery_v1.src.cd_model_builder import build_model_cd
 from experiments.category_discovery_v1.src.cd_trainer import seed_all
 
-# ==========================================
-# MODELS TO INSPECT
-# ==========================================
 MODELS_TO_INSPECT = {
     "HypViT_CD": "results/HypViT_OCTHeavy/pretrain/pretrain/models/best_model.pt",
     "HypViT_CD_finetuned": "results/HypViT_CD/pretrain/category_discovery_finetune/models/best_model.pt",

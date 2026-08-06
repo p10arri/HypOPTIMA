@@ -1,114 +1,132 @@
 
 ==================== Diagnosing: EucViT_CD_finetuned ====================
-2026-07-15 10:03:25.980 | INFO     | __main__:load_experiment_config:184 - [EucViT_CD_finetuned] Using config: results/EucViT_CD/pretrain/.hydra/config.yaml
-2026-07-15 10:03:26.001 | INFO     | experiments.category_discovery_v1.src.cd_trainer:seed_all:34 - Set random seed to 42
-2026-07-15 10:03:26.217 | INFO     | experiments.category_discovery_v1.src.cd_model_builder:build_model_cd:82 - [build_model_cd] backbone_dim=384 -> MLP head -> bottleneck=256 -> euclidean map
-2026-07-15 10:03:26.217 | INFO     | __main__:build_model_and_load_checkpoint:210 - [EucViT_CD_finetuned] Loading weight matrices onto device storage space...
-  checkpoint epoch=184  |  lambda_distance schedule: start=0 end=200 max=1.0  ->  ld(epoch)=0.9250  |  angle receives (1-ld)=0.0750 of the real training gradient here
-2026-07-15 10:03:34.058 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] TRAIN (legacy): 5585 -> 3089 (removed CNV=779)
-2026-07-15 10:03:34.065 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] VAL (legacy): 4629 -> 2446 (removed CNV=642)
-2026-07-15 10:03:34.068 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] TEST (legacy): 685 -> 422 (removed CNV=178)
-2026-07-15 10:03:34.068 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:244 - [OCTCategoryDiscoveryLoader] labeled sampler = 'weighted'
-2026-07-15 10:03:34.069 | INFO     | experiments.category_discovery.cd_src.cd_sampler:__init__:88 - [CDWeightedRandomSampler] classes=[10, 11, 12] counts=[344, 342, 858] weights=['0.00291', '0.00292', '0.00117']
-2026-07-15 10:03:34.069 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:283 - [OCTCategoryDiscoveryLoader] unlabeled source balancing: NineClasses=2502, Kermany=1545, expected batch ratio ≈ 50/50
+2026-07-26 17:25:06.025 | INFO     | __main__:load_experiment_config:333 - [EucViT_CD_finetuned] Using config: results/EucViT_CD/pretrain/.hydra/config.yaml
+2026-07-26 17:25:06.044 | INFO     | experiments.category_discovery_v1.src.cd_trainer:seed_all:34 - Set random seed to 42
+2026-07-26 17:25:06.379 | INFO     | experiments.category_discovery_v1.src.cd_model_builder:build_model_cd:82 - [build_model_cd] backbone_dim=384 -> MLP head -> bottleneck=256 -> euclidean map
+2026-07-26 17:25:06.379 | INFO     | __main__:build_model_and_load_checkpoint:361 - [EucViT_CD_finetuned] Loading weight matrices onto device storage space...
+  checkpoint epoch=184 / trainer.epochs=300 (fraction=0.613)  |  lambda_distance schedule: start=0 end=200 max=1.0  ->  ld(epoch)=0.9250  |  angle receives (1-ld)=0.0750 of the real training gradient here
+2026-07-26 17:25:10.719 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] TRAIN (legacy): 5585 -> 3089 (removed CNV=779)
+2026-07-26 17:25:10.727 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] VAL (legacy): 4629 -> 2446 (removed CNV=642)
+2026-07-26 17:25:10.730 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] TEST (legacy): 685 -> 422 (removed CNV=178)
+2026-07-26 17:25:10.731 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:244 - [OCTCategoryDiscoveryLoader] labeled sampler = 'weighted'
+2026-07-26 17:25:10.731 | INFO     | experiments.category_discovery.cd_src.cd_sampler:__init__:88 - [CDWeightedRandomSampler] classes=[10, 11, 12] counts=[344, 342, 858] weights=['0.00291', '0.00292', '0.00117']
+2026-07-26 17:25:10.732 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:283 - [OCTCategoryDiscoveryLoader] unlabeled source balancing: NineClasses=2502, Kermany=1545, expected batch ratio ≈ 50/50
 
   ------------------------------------------------------------------
   minibatch_1 (B_l=64, B_u=64)
   ------------------------------------------------------------------
-    all_finite=True  collapsed=False  isolated_grad_norm=6.851e-01  loss_angle=5.5193
-    dominant_sim_value=1.0000 (covers 0.2% of pairs)  sim_std=0.645134
-    lambda_distance=0.9250  angle_weight=(1-ld)=0.0750  WEIGHTED_grad_norm=5.138e-02  weighted_loss_angle=0.4139
+    all_finite=True  collapsed=False  isolated_grad_norm=6.846e-01  loss_angle=5.5480
+    dominant_sim_value=1.0000 (covers 0.2% of pairs)  sim_std=0.665967
+    lambda_distance=0.9250  angle_weight=(1-ld)=0.0750  WEIGHTED_grad_norm=5.135e-02  weighted_loss_angle=0.4161
 
   ------------------------------------------------------------------
   minibatch_2 (B_l=64, B_u=64)
   ------------------------------------------------------------------
-    all_finite=True  collapsed=False  isolated_grad_norm=4.124e-01  loss_angle=4.9525
-    dominant_sim_value=1.0000 (covers 0.2% of pairs)  sim_std=0.660720
-    lambda_distance=0.9250  angle_weight=(1-ld)=0.0750  WEIGHTED_grad_norm=3.093e-02  weighted_loss_angle=0.3714
+    all_finite=True  collapsed=False  isolated_grad_norm=4.090e-01  loss_angle=4.8913
+    dominant_sim_value=1.0000 (covers 0.2% of pairs)  sim_std=0.654491
+    lambda_distance=0.9250  angle_weight=(1-ld)=0.0750  WEIGHTED_grad_norm=3.068e-02  weighted_loss_angle=0.3668
+  [DISTANCE] skipped -- space=euclidean (H4 only meaningful for hyperbolic checkpoints)
   [PASS] test_no_nan_inf  (EucViT_CD_finetuned)
 
 ==================== Diagnosing: SphViT_CD_finetuned ====================
-2026-07-15 10:03:40.233 | INFO     | __main__:load_experiment_config:184 - [SphViT_CD_finetuned] Using config: results/SphViT_CD/pretrain/.hydra/config.yaml
-2026-07-15 10:03:40.251 | INFO     | experiments.category_discovery_v1.src.cd_trainer:seed_all:34 - Set random seed to 42
-2026-07-15 10:03:40.483 | INFO     | experiments.category_discovery_v1.src.cd_model_builder:build_model_cd:82 - [build_model_cd] backbone_dim=384 -> MLP head -> bottleneck=256 -> spherical map
-2026-07-15 10:03:40.483 | INFO     | __main__:build_model_and_load_checkpoint:210 - [SphViT_CD_finetuned] Loading weight matrices onto device storage space...
-  checkpoint epoch=289  |  lambda_distance schedule: start=0 end=200 max=1.0  ->  ld(epoch)=1.0000  |  angle receives (1-ld)=0.0000 of the real training gradient here
-2026-07-15 10:03:40.687 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] TRAIN (legacy): 5585 -> 3089 (removed CNV=779)
-2026-07-15 10:03:40.693 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] VAL (legacy): 4629 -> 2446 (removed CNV=642)
-2026-07-15 10:03:40.696 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] TEST (legacy): 685 -> 422 (removed CNV=178)
-2026-07-15 10:03:40.697 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:244 - [OCTCategoryDiscoveryLoader] labeled sampler = 'weighted'
-2026-07-15 10:03:40.697 | INFO     | experiments.category_discovery.cd_src.cd_sampler:__init__:88 - [CDWeightedRandomSampler] classes=[10, 11, 12] counts=[344, 342, 858] weights=['0.00291', '0.00292', '0.00117']
-2026-07-15 10:03:40.697 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:283 - [OCTCategoryDiscoveryLoader] unlabeled source balancing: NineClasses=2502, Kermany=1545, expected batch ratio ≈ 50/50
+2026-07-26 17:25:17.092 | INFO     | __main__:load_experiment_config:333 - [SphViT_CD_finetuned] Using config: results/SphViT_CD/pretrain/.hydra/config.yaml
+2026-07-26 17:25:17.104 | INFO     | experiments.category_discovery_v1.src.cd_trainer:seed_all:34 - Set random seed to 42
+2026-07-26 17:25:17.319 | INFO     | experiments.category_discovery_v1.src.cd_model_builder:build_model_cd:82 - [build_model_cd] backbone_dim=384 -> MLP head -> bottleneck=256 -> spherical map
+2026-07-26 17:25:17.319 | INFO     | __main__:build_model_and_load_checkpoint:361 - [SphViT_CD_finetuned] Loading weight matrices onto device storage space...
+  checkpoint epoch=289 / trainer.epochs=300 (fraction=0.963)  |  lambda_distance schedule: start=0 end=200 max=1.0  ->  ld(epoch)=1.0000  |  angle receives (1-ld)=0.0000 of the real training gradient here
+2026-07-26 17:25:17.523 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] TRAIN (legacy): 5585 -> 3089 (removed CNV=779)
+2026-07-26 17:25:17.530 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] VAL (legacy): 4629 -> 2446 (removed CNV=642)
+2026-07-26 17:25:17.532 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] TEST (legacy): 685 -> 422 (removed CNV=178)
+2026-07-26 17:25:17.533 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:244 - [OCTCategoryDiscoveryLoader] labeled sampler = 'weighted'
+2026-07-26 17:25:17.533 | INFO     | experiments.category_discovery.cd_src.cd_sampler:__init__:88 - [CDWeightedRandomSampler] classes=[10, 11, 12] counts=[344, 342, 858] weights=['0.00291', '0.00292', '0.00117']
+2026-07-26 17:25:17.533 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:283 - [OCTCategoryDiscoveryLoader] unlabeled source balancing: NineClasses=2502, Kermany=1545, expected batch ratio ≈ 50/50
 
   ------------------------------------------------------------------
   minibatch_1 (B_l=64, B_u=64)
   ------------------------------------------------------------------
-    all_finite=True  collapsed=False  isolated_grad_norm=1.571e-01  loss_angle=5.5780
-    dominant_sim_value=0.9987 (covers 0.5% of pairs)  sim_std=0.618392
+    all_finite=True  collapsed=False  isolated_grad_norm=1.571e-01  loss_angle=5.5902
+    dominant_sim_value=0.9987 (covers 0.6% of pairs)  sim_std=0.639294
     lambda_distance=1.0000  angle_weight=(1-ld)=0.0000  WEIGHTED_grad_norm=0.000e+00  weighted_loss_angle=0.0000
 
   ------------------------------------------------------------------
   minibatch_2 (B_l=64, B_u=64)
   ------------------------------------------------------------------
-    all_finite=True  collapsed=False  isolated_grad_norm=1.362e-01  loss_angle=5.2053
-    dominant_sim_value=0.9985 (covers 0.5% of pairs)  sim_std=0.613216
+    all_finite=True  collapsed=False  isolated_grad_norm=1.360e-01  loss_angle=5.1670
+    dominant_sim_value=0.9985 (covers 0.5% of pairs)  sim_std=0.608156
     lambda_distance=1.0000  angle_weight=(1-ld)=0.0000  WEIGHTED_grad_norm=0.000e+00  weighted_loss_angle=0.0000
+  [DISTANCE] skipped -- space=spherical (H4 only meaningful for hyperbolic checkpoints)
   [PASS] test_no_nan_inf  (SphViT_CD_finetuned)
 
 ==================== Diagnosing: HypViT_CD_finetuned ====================
-2026-07-15 10:03:46.503 | INFO     | __main__:load_experiment_config:184 - [HypViT_CD_finetuned] Using config: results/HypViT_CD/pretrain/.hydra/config.yaml
-2026-07-15 10:03:46.515 | INFO     | experiments.category_discovery_v1.src.cd_trainer:seed_all:34 - Set random seed to 42
-2026-07-15 10:03:46.724 | INFO     | experiments.category_discovery_v1.src.cd_model_builder:build_model_cd:82 - [build_model_cd] backbone_dim=384 -> MLP head -> bottleneck=256 -> hyperbolic map
-2026-07-15 10:03:46.724 | INFO     | __main__:build_model_and_load_checkpoint:210 - [HypViT_CD_finetuned] Loading weight matrices onto device storage space...
-  checkpoint epoch=229  |  lambda_distance schedule: start=0 end=200 max=1.0  ->  ld(epoch)=1.0000  |  angle receives (1-ld)=0.0000 of the real training gradient here
-2026-07-15 10:03:46.924 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] TRAIN (legacy): 5585 -> 3089 (removed CNV=779)
-2026-07-15 10:03:46.930 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] VAL (legacy): 4629 -> 2446 (removed CNV=642)
-2026-07-15 10:03:46.933 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] TEST (legacy): 685 -> 422 (removed CNV=178)
-2026-07-15 10:03:46.933 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:244 - [OCTCategoryDiscoveryLoader] labeled sampler = 'weighted'
-2026-07-15 10:03:46.934 | INFO     | experiments.category_discovery.cd_src.cd_sampler:__init__:88 - [CDWeightedRandomSampler] classes=[10, 11, 12] counts=[344, 342, 858] weights=['0.00291', '0.00292', '0.00117']
-2026-07-15 10:03:46.934 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:283 - [OCTCategoryDiscoveryLoader] unlabeled source balancing: NineClasses=2502, Kermany=1545, expected batch ratio ≈ 50/50
+2026-07-26 17:25:23.368 | INFO     | __main__:load_experiment_config:333 - [HypViT_CD_finetuned] Using config: results/HypViT_CD/pretrain/.hydra/config.yaml
+2026-07-26 17:25:23.379 | INFO     | experiments.category_discovery_v1.src.cd_trainer:seed_all:34 - Set random seed to 42
+2026-07-26 17:25:23.593 | INFO     | experiments.category_discovery_v1.src.cd_model_builder:build_model_cd:82 - [build_model_cd] backbone_dim=384 -> MLP head -> bottleneck=256 -> hyperbolic map
+2026-07-26 17:25:23.593 | INFO     | __main__:build_model_and_load_checkpoint:361 - [HypViT_CD_finetuned] Loading weight matrices onto device storage space...
+  checkpoint epoch=229 / trainer.epochs=300 (fraction=0.763)  |  lambda_distance schedule: start=0 end=200 max=1.0  ->  ld(epoch)=1.0000  |  angle receives (1-ld)=0.0000 of the real training gradient here
+2026-07-26 17:25:23.798 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] TRAIN (legacy): 5585 -> 3089 (removed CNV=779)
+2026-07-26 17:25:23.804 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] VAL (legacy): 4629 -> 2446 (removed CNV=642)
+2026-07-26 17:25:23.806 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] TEST (legacy): 685 -> 422 (removed CNV=178)
+2026-07-26 17:25:23.807 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:244 - [OCTCategoryDiscoveryLoader] labeled sampler = 'weighted'
+2026-07-26 17:25:23.807 | INFO     | experiments.category_discovery.cd_src.cd_sampler:__init__:88 - [CDWeightedRandomSampler] classes=[10, 11, 12] counts=[344, 342, 858] weights=['0.00291', '0.00292', '0.00117']
+2026-07-26 17:25:23.808 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:283 - [OCTCategoryDiscoveryLoader] unlabeled source balancing: NineClasses=2502, Kermany=1545, expected batch ratio ≈ 50/50
 
   ------------------------------------------------------------------
   minibatch_1 (B_l=64, B_u=64)
   ------------------------------------------------------------------
-    all_finite=True  collapsed=False  isolated_grad_norm=9.170e-02  loss_angle=5.3882
-    dominant_sim_value=0.9998 (covers 2.4% of pairs)  sim_std=0.563225
+    all_finite=True  collapsed=False  isolated_grad_norm=9.151e-02  loss_angle=5.3844
+    dominant_sim_value=0.9998 (covers 2.5% of pairs)  sim_std=0.595323
     lambda_distance=1.0000  angle_weight=(1-ld)=0.0000  WEIGHTED_grad_norm=0.000e+00  weighted_loss_angle=0.0000
 
   ------------------------------------------------------------------
   minibatch_2 (B_l=64, B_u=64)
   ------------------------------------------------------------------
-    all_finite=True  collapsed=False  isolated_grad_norm=5.793e-02  loss_angle=5.1646
-    dominant_sim_value=0.9998 (covers 3.6% of pairs)  sim_std=0.553001
+    all_finite=True  collapsed=False  isolated_grad_norm=5.792e-02  loss_angle=5.1371
+    dominant_sim_value=0.9998 (covers 3.2% of pairs)  sim_std=0.539899
     lambda_distance=1.0000  angle_weight=(1-ld)=0.0000  WEIGHTED_grad_norm=0.000e+00  weighted_loss_angle=0.0000
+    [DISTANCE] all_finite=True  collapsed=False  isolated_grad_norm=9.628e-01  loss_distance=8.8297  pairwise_dist_std=2.9392
+    [DISTANCE] boundary=3.162  embed_norm_as_%%boundary: p50=59.2%% p99=62.1%% max=62.1%%
+    [DISTANCE] using distance_temperature=1.0  distance_sup_temperature=0.07
+    [DISTANCE] lambda_distance=1.0000  WEIGHTED_grad_norm=9.628e-01  weighted_loss_distance=8.8297
+    [DISTANCE] all_finite=True  collapsed=False  isolated_grad_norm=7.656e-01  loss_distance=6.1881  pairwise_dist_std=2.8661
+    [DISTANCE] boundary=3.162  embed_norm_as_%%boundary: p50=59.3%% p99=62.1%% max=62.1%%
+    [DISTANCE] using distance_temperature=1.0  distance_sup_temperature=0.07
+    [DISTANCE] lambda_distance=1.0000  WEIGHTED_grad_norm=7.656e-01  weighted_loss_distance=6.1881
   [PASS] test_no_nan_inf  (HypViT_CD_finetuned)
 
 ==================== Diagnosing: HypViT_Kermany_finetuned ====================
-2026-07-15 10:03:53.010 | INFO     | __main__:load_experiment_config:184 - [HypViT_Kermany_finetuned] Using config: results/HypViT_Kermany/pretrain/.hydra/config.yaml
-2026-07-15 10:03:53.020 | INFO     | experiments.category_discovery_v1.src.cd_trainer:seed_all:34 - Set random seed to 42
-2026-07-15 10:03:53.217 | INFO     | experiments.category_discovery_v1.src.cd_model_builder:build_model_cd:82 - [build_model_cd] backbone_dim=384 -> MLP head -> bottleneck=256 -> hyperbolic map
-2026-07-15 10:03:53.217 | INFO     | __main__:build_model_and_load_checkpoint:210 - [HypViT_Kermany_finetuned] Loading weight matrices onto device storage space...
-  checkpoint epoch=149  |  lambda_distance schedule: start=0 end=200 max=1.0  ->  ld(epoch)=0.7500  |  angle receives (1-ld)=0.2500 of the real training gradient here
-2026-07-15 10:03:53.418 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] TRAIN (legacy): 5585 -> 3089 (removed CNV=779)
-2026-07-15 10:03:53.425 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] VAL (legacy): 4629 -> 2446 (removed CNV=642)
-2026-07-15 10:03:53.428 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] TEST (legacy): 685 -> 422 (removed CNV=178)
-2026-07-15 10:03:53.428 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:244 - [OCTCategoryDiscoveryLoader] labeled sampler = 'weighted'
-2026-07-15 10:03:53.429 | INFO     | experiments.category_discovery.cd_src.cd_sampler:__init__:88 - [CDWeightedRandomSampler] classes=[10, 11, 12] counts=[344, 342, 858] weights=['0.00291', '0.00292', '0.00117']
-2026-07-15 10:03:53.429 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:283 - [OCTCategoryDiscoveryLoader] unlabeled source balancing: NineClasses=2502, Kermany=1545, expected batch ratio ≈ 50/50
+2026-07-26 17:25:30.300 | INFO     | __main__:load_experiment_config:333 - [HypViT_Kermany_finetuned] Using config: results/HypViT_Kermany/pretrain/.hydra/config.yaml
+2026-07-26 17:25:30.313 | INFO     | experiments.category_discovery_v1.src.cd_trainer:seed_all:34 - Set random seed to 42
+2026-07-26 17:25:30.564 | INFO     | experiments.category_discovery_v1.src.cd_model_builder:build_model_cd:82 - [build_model_cd] backbone_dim=384 -> MLP head -> bottleneck=256 -> hyperbolic map
+2026-07-26 17:25:30.564 | INFO     | __main__:build_model_and_load_checkpoint:361 - [HypViT_Kermany_finetuned] Loading weight matrices onto device storage space...
+  checkpoint epoch=44 / trainer.epochs=300 (fraction=0.147)  |  lambda_distance schedule: start=60 end=250 max=0.7  ->  ld(epoch)=0.0000  |  angle receives (1-ld)=1.0000 of the real training gradient here
+2026-07-26 17:25:30.702 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] TRAIN (legacy): 5585 -> 3089 (removed CNV=779)
+2026-07-26 17:25:30.709 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] VAL (legacy): 4629 -> 2446 (removed CNV=642)
+2026-07-26 17:25:30.712 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:360 - [KermanyDatasetLoader] TEST (legacy): 685 -> 422 (removed CNV=178)
+2026-07-26 17:25:30.712 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:244 - [OCTCategoryDiscoveryLoader] labeled sampler = 'weighted'
+2026-07-26 17:25:30.713 | INFO     | experiments.category_discovery.cd_src.cd_sampler:__init__:88 - [CDWeightedRandomSampler] classes=[10, 11, 12] counts=[344, 342, 858] weights=['0.00291', '0.00292', '0.00117']
+2026-07-26 17:25:30.713 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:283 - [OCTCategoryDiscoveryLoader] unlabeled source balancing: NineClasses=2502, Kermany=1545, expected batch ratio ≈ 50/50
 
   ------------------------------------------------------------------
   minibatch_1 (B_l=64, B_u=64)
   ------------------------------------------------------------------
-    all_finite=True  collapsed=False  isolated_grad_norm=6.442e-01  loss_angle=5.7182
-    dominant_sim_value=1.0000 (covers 0.2% of pairs)  sim_std=0.564566
-    lambda_distance=0.7500  angle_weight=(1-ld)=0.2500  WEIGHTED_grad_norm=1.611e-01  weighted_loss_angle=1.4296
+    all_finite=True  collapsed=False  isolated_grad_norm=1.304e-01  loss_angle=5.6772
+    dominant_sim_value=1.0000 (covers 0.2% of pairs)  sim_std=0.570302
+    lambda_distance=0.0000  angle_weight=(1-ld)=1.0000  WEIGHTED_grad_norm=1.304e-01  weighted_loss_angle=5.6772
 
   ------------------------------------------------------------------
   minibatch_2 (B_l=64, B_u=64)
   ------------------------------------------------------------------
-    all_finite=True  collapsed=False  isolated_grad_norm=4.669e-01  loss_angle=5.1459
-    dominant_sim_value=1.0000 (covers 0.2% of pairs)  sim_std=0.572364
-    lambda_distance=0.7500  angle_weight=(1-ld)=0.2500  WEIGHTED_grad_norm=1.167e-01  weighted_loss_angle=1.2865
+    all_finite=True  collapsed=False  isolated_grad_norm=1.013e-01  loss_angle=5.2930
+    dominant_sim_value=1.0000 (covers 0.2% of pairs)  sim_std=0.552637
+    lambda_distance=0.0000  angle_weight=(1-ld)=1.0000  WEIGHTED_grad_norm=1.013e-01  weighted_loss_angle=5.2930
+    [DISTANCE] all_finite=True  collapsed=False  isolated_grad_norm=1.459e+00  loss_distance=21.1125  pairwise_dist_std=2.1318
+    [DISTANCE] boundary=3.162  embed_norm_as_%%boundary: p50=62.1%% p99=62.1%% max=62.1%%
+    [DISTANCE] using distance_temperature=1.0  distance_sup_temperature=0.07
+    [DISTANCE] lambda_distance=0.0000  WEIGHTED_grad_norm=0.000e+00  weighted_loss_distance=0.0000
+    [DISTANCE] all_finite=True  collapsed=False  isolated_grad_norm=1.456e+00  loss_distance=19.6540  pairwise_dist_std=2.0824
+    [DISTANCE] boundary=3.162  embed_norm_as_%%boundary: p50=62.1%% p99=62.1%% max=62.1%%
+    [DISTANCE] using distance_temperature=1.0  distance_sup_temperature=0.07
+    [DISTANCE] lambda_distance=0.0000  WEIGHTED_grad_norm=0.000e+00  weighted_loss_distance=0.0000
   [PASS] test_no_nan_inf  (HypViT_Kermany_finetuned)
 
 =========================================================================================================
@@ -116,10 +134,20 @@ COMPARATIVE SUMMARY  (loss/angle diagnostics, 2 real minibatches per checkpoint)
 =========================================================================================================
 experiment                   status            loss_angle isolated_grad      ld  angle_wt weighted_grad  dom_sim_frac
 ---------------------------------------------------------------------------------------------------------------------
-EucViT_CD_finetuned          LOW_ANGLE_WEIGHT      5.2359     5.487e-01   0.925     0.075     4.115e-02          0.00
-SphViT_CD_finetuned          LOW_ANGLE_WEIGHT      5.3916     1.467e-01   1.000     0.000     0.000e+00          0.01
-HypViT_CD_finetuned          LOW_ANGLE_WEIGHT      5.2764     7.481e-02   1.000     0.000     0.000e+00          0.03
-HypViT_Kermany_finetuned     OK                    5.4321     5.556e-01   0.750     0.250     1.389e-01          0.00
+EucViT_CD_finetuned          LOW_ANGLE_WEIGHT      5.2197     5.468e-01   0.925     0.075     4.101e-02          0.00
+SphViT_CD_finetuned          LOW_ANGLE_WEIGHT      5.3786     1.465e-01   1.000     0.000     0.000e+00          0.01
+HypViT_CD_finetuned          LOW_ANGLE_WEIGHT      5.2608     7.472e-02   1.000     0.000     0.000e+00          0.03
+HypViT_Kermany_finetuned     OK                    5.4851     1.159e-01   0.000     1.000     1.159e-01          0.00
+
+=========================================================================================================
+DISTANCE-BRANCH SUMMARY  (H4, hyperbolic checkpoints only)
+=========================================================================================================
+experiment                   dist_status     loss_distance isolated_grad  norm_p50%%  norm_p99%%  norm_max%%
+------------------------------------------------------------------------------------------------------------
+EucViT_CD_finetuned          N/A            
+SphViT_CD_finetuned          N/A            
+HypViT_CD_finetuned          OK                     7.5089     8.642e-01       59.3%%       62.1%%       62.1%%
+HypViT_Kermany_finetuned     OK                    20.3832     1.458e+00       62.1%%       62.1%%       62.1%%
 
 'OVERFLOW'         = genuine NaN/Inf (H1): fix temperature/LR/normalization.
 'COLLAPSED'        = no overflow but embeddings collapsed (H2): loss_angle plateaus,
@@ -131,3 +159,6 @@ HypViT_Kermany_finetuned     OK                    5.4321     5.556e-01   0.750 
                      this point; a stuck/rising angle curve is EXPECTED, not a bug.
                      Compare 'isolated_grad' (healthy) vs 'weighted_grad' (~0) above.
 'OK'               = none of H1/H2/H3 explain a stuck loss on these batches.
+'NEAR_BOUNDARY'    = H4: p99 embedding norm sits above 90% of the Poincare ball
+                     boundary (1/sqrt(c)). Hyperbolic distance/exp/log maps become
+                     numerically fragile here -- matches large sup_distance spikes.

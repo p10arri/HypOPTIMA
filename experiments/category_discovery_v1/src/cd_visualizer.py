@@ -10,6 +10,8 @@ from scipy.optimize import linear_sum_assignment
 from typing import Optional, Union
 from src.utils.enums import Space, NineClassesLabel, KermanyLabel, UnifiedLabelMap
 from src.visualizer import Visualizer
+from loguru import logger
+
 
 
 class CategoryDiscoveryVisualizer(Visualizer):
@@ -28,8 +30,35 @@ class CategoryDiscoveryVisualizer(Visualizer):
 
         tab10_colors = sns.color_palette("tab10", len(unique_groups))
         self.custom_palette = {group: color for group, color in zip(unique_groups, tab10_colors)}
+        
+        self.cnv_subtype_ids = {
+            NineClassesLabel.CNV1.value,
+            NineClassesLabel.CNV2.value,
+            NineClassesLabel.CNV3.value,
+        }  # {0, 1, 2}
+        self.cnv_canonical_id = UnifiedLabelMap.get_mapped_label(KermanyLabel.CNV.value)  # 9
 
+    def _fold_kermany_cnv_into_subtypes(
+            self, targets: np.ndarray, remapped_preds: np.ndarray
+        ) -> tuple[np.ndarray, np.ndarray]:
+        targets = targets.copy()
+        kermany_cnv_row = targets == self.cnv_canonical_id
+        matched_a_subtype = np.isin(remapped_preds, list(self.cnv_subtype_ids))
 
+        fold_as_correct = kermany_cnv_row & matched_a_subtype
+        targets[fold_as_correct] = remapped_preds[fold_as_correct]
+
+        drop = kermany_cnv_row & ~matched_a_subtype
+        if np.any(drop):
+            logger.warning(
+                f"[{self.experiment}] Dropping {int(drop.sum())} Kermany.CNV sample(s) from "
+                f"the confusion-matrix plot: matched cluster wasn't a CNV subtype, and there's "
+                f"no ground-truth subtype to score them against."
+            )
+
+        keep = ~drop
+        return targets[keep], remapped_preds[keep]
+    
     def _get_gcd_class_names(self, labels: np.ndarray) -> list:
         """Map indices to class-name strings via UnifiedLabelMap."""
         mapped_names = []
@@ -145,6 +174,9 @@ class CategoryDiscoveryVisualizer(Visualizer):
 
         match_map = {row: col for row, col in zip(row_ind, col_ind)}
         remapped_preds = np.array([match_map.get(p, p) for p in predictions])
+
+        # CNV remap
+        targets, remapped_preds = self._fold_kermany_cnv_into_subtypes(targets, remapped_preds)
 
         unique_targets = np.unique(targets)
         cm = confusion_matrix(targets, remapped_preds, labels=unique_targets, normalize="true")

@@ -20,18 +20,12 @@ from experiments.category_discovery_v1.src.cd_trainer import CategoryDiscoveryTr
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-# ==========================================
-# PRETRAIN WEIGHTS — set the checkpoint to finetune FROM
-# ==========================================
-# #FIX: point this at the pretrained backbone+projector checkpoint for the
-#       space you are finetuning. Must match cfg.space.name at runtime.
 PRETRAIN_WEIGHTS = {
     "EucViT_CD": "results/EucViT_OCTHeavy_DotProduct/pretrain/pretrain/models/best_model.pt",
     "SphViT_CD": "results/SphViT_OCTHeavy/pretrain/pretrain/models/best_model.pt",
     "HypViT_CD": "results/HypViT_OCTHeavy/pretrain/pretrain/models/best_model.pt",
     "HypViT_Kermany": "results/HypViT_Kermany/pretrain/pretrain/models/best_model.pt",
 }
-# ==========================================
 
 
 def resolve_pretrain_path(cfg) -> Path:
@@ -96,11 +90,9 @@ def main(cfg: DictConfig):
         cfg.results_path = f"{cfg.results_path}/dev_trash"
         cfg.model_path   = f"{cfg.results_path}/models"
         cfg.logs_path    = f"{cfg.results_path}/logs"
-        # tiny schedule so we still hit eval + checkpoint paths
         cfg.trainer.epochs = 2
         cfg.trainer.eval_frequency = 1
         cfg.trainer.early_stopping_patience = None
-        # shrink batch on the underlying builders (joint loader reads these)
         cfg.data.batch_size = 8
         cfg.data.num_workers = 0
 
@@ -115,7 +107,8 @@ def main(cfg: DictConfig):
     # Augmentations
     cfg_aug = OmegaConf.load("config/augmentations/normal.yaml")
     cfg_aug.update({"data": {"image_size": cfg.data.image_size}})
-    train_aug_labeled = NormalAugmentations(**cfg_aug.parameters, two_views=False)
+    # train_aug_labeled = NormalAugmentations(**cfg_aug.parameters, two_views=False)
+    train_aug_labeled = NormalAugmentations(**cfg_aug.parameters, two_views=True)
 
     cfg_aug = OmegaConf.load("config/augmentations/oct_heavy.yaml")
     cfg_aug.update({"data": {"image_size": cfg.data.image_size}})
@@ -146,42 +139,26 @@ def main(cfg: DictConfig):
         seed=cfg.seed,
     )
     joint_train_loader = cd_loader.build_joint_train_loader()
-    eval_loader = cd_loader.build_joint_test_loader()
+    eval_loader = cd_loader.build_joint_val_loader()
 
     # Model
     model = build_model_cd(cfg)
-
-    # Load + freeze pretrained weights (keyed by experiment name)
     pretrain_path = resolve_pretrain_path(cfg)
     model = load_pretrained_backbone_projector(model, pretrain_path)
 
-    # Precheck freeze
+    # Partial freeze
     grad_from_block = OmegaConf.select(cfg, "model.grad_from_block", default=None)
-    if grad_from_block is not None:
-        for p in model.backbone.parameters():
-            p.requires_grad = False
-        for name, p in model.backbone.named_parameters():
-            if "block" in name:
-                try:
-                    block_num = int(name.split("block")[1].split(".")[1])
-                except (IndexError, ValueError):
-                    continue
-                if block_num >= grad_from_block:
-                    p.requires_grad = True
-        if getattr(model, "projector", None) is not None:
-            model.projector.requires_grad_(True)
-        n_train = sum(p.requires_grad for p in model.parameters())
-        logger.info(f"[finetune] precheck freeze | grad_from_block={grad_from_block} "
-                    f"| trainable tensors={n_train}")
-    else:
-        logger.info("[finetune] no grad_from_block set — full finetune.")
+    CategoryDiscoveryTrainer.set_backbone_finetune(model, grad_from_block)
 
     # Loss
     loss_fn = CategoryDiscoveryLoss(
         space=space,
-        curvature=getattr(cfg.space, "curvature", 0.0),
+        curvature=getattr(cfg.space, "curvature"),
         n_epochs=int(cfg.trainer.epochs),
         temperature=getattr(cfg.loss, "temperature", 1.0),
+        sup_temperature=getattr(cfg.loss, "sup_temperature", 0.07),
+        distance_temperature=OmegaConf.select(cfg, "loss.distance_temperature", default=None),
+        distance_sup_temperature=OmegaConf.select(cfg, "loss.distance_sup_temperature", default=None),
         sup_con_weight=getattr(cfg.loss, "sup_con_weight", 0.5),
         n_views=getattr(cfg.loss, "n_views", 2),
         hyper_start_epoch=getattr(cfg.loss, "hyper_start_epoch", 0),
@@ -190,14 +167,36 @@ def main(cfg: DictConfig):
         contrast_unlabel_only=getattr(cfg.loss, "contrast_unlabel_only", False),
     )
 
-    # Optimizer over TRAINABLE params only
-    trainable = [p for p in model.parameters() if p.requires_grad]
+    # Splitted optimizer over TRAINABLE params only
+    backbone_params = [p for n, p in model.named_parameters()
+                if p.requires_grad and n.startswith("backbone.")]
+    head_params = [p for n, p in model.named_parameters()
+                if p.requires_grad and not n.startswith("backbone.")]
+
+    lr_backbone = OmegaConf.select(cfg, "optimizer.lr_backbone", default=cfg.optimizer.lr)
+    lr_head = cfg.optimizer.lr
+    param_groups = []
+    if backbone_params:
+        param_groups.append({"params": backbone_params, "lr": lr_backbone, "name": "backbone"})
+    if head_params:
+        param_groups.append({"params": head_params, "lr": lr_head, "name": "head"})
+
+    if not param_groups:
+        raise ValueError("[finetune] no trainable parameters found — check set_backbone_finetune / grad_from_block.")
+
+    # Same optimizer for both groups
     if getattr(cfg.optimizer, "riemannian", False):
         optimizer = geoopt.optim.RiemannianAdam(
-            trainable, lr=cfg.optimizer.lr, weight_decay=0.0, stabilize=10)
+            param_groups, weight_decay=0.0, stabilize=10)
     else:
         optimizer = torch.optim.AdamW(
-            trainable, lr=cfg.optimizer.lr, weight_decay=cfg.optimizer.weight_decay)
+            param_groups, weight_decay=cfg.optimizer.weight_decay)
+
+    logger.info(
+        f"[finetune] optimizer param groups: "
+        f"backbone={len(backbone_params)} params @ lr={lr_backbone} | "
+        f"head={len(head_params)} params @ lr={lr_head}"
+    )
 
     trainer = CategoryDiscoveryTrainer(
         cfg=cfg,

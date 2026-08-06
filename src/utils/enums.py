@@ -164,7 +164,7 @@ class UnifiedLabelMap:
     
     @classmethod
     def num_classes(cls) -> int:
-        return 10 # NineClassesLabel + Kermany.CNV
+        return 9 # NineClassesLabel # Removed -> + Kermany.CNV
     
     @classmethod
     def get_mapped_label(cls, label: int) -> int:

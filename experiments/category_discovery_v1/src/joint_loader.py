@@ -11,8 +11,8 @@ from torch.utils.data import DataLoader, ConcatDataset, Subset, WeightedRandomSa
 from torchvision import transforms
 
 from src.data.dataset_builder import NineClassesDatasetLoader
-from experiments.category_discovery.cd_src.kermany_dataset_builder import KermanyDatasetLoader
-from experiments.category_discovery.cd_src.cd_sampler import CDWeightedRandomSampler, CDAllClassesKSampler
+from experiments.category_discovery_v1.src.kermany_dataset_builder import KermanyDatasetLoader
+from experiments.category_discovery_v1.src.cd_sampler import CDWeightedRandomSampler, CDAllClassesKSampler
 from src.utils.enums import UnifiedLabelMap
 
 class AugmentationDatasetWrapper(torch.utils.data.Dataset):
@@ -325,7 +325,7 @@ class OCTCategoryDiscoveryLoader:
             self.build_dataloaders()
         return JointLoader(self.labeled_train_loader, self.unlabeled_train_loader)
 
-    def build_joint_test_loader(self):
+    def build_joint_val_loader(self):
         if self.labeled_val_loader is None or self.unlabeled_val_loader is None:
             self.build_dataloaders()
 
@@ -342,6 +342,41 @@ class OCTCategoryDiscoveryLoader:
             pin_memory=self.kermany_builder.pin_memory
         )
     
+    def build_joint_test_loader(self):
+        _, _, nc_test = self.nineclasses_builder.build_dataloaders()
+        _, _, km_test = self.kermany_builder.build_dataloaders()
+
+        km_test_labeled_raw, km_test_unlabeled_raw = self._partition_kermany_dataset(km_test.dataset)
+
+        km_test_labeled_remap = UnifiedDatasetWrapper(KermanyLabelRemapper(km_test_labeled_raw))
+        km_test_unlabeled_remap = UnifiedDatasetWrapper(KermanyLabelRemapper(km_test_unlabeled_raw))
+        nc_test_unlabeled_remap = UnifiedDatasetWrapper(nc_test.dataset, default_label_name="nineclasses_unknown")
+
+        km_test_labeled_ds = AugmentationDatasetWrapper(km_test_labeled_remap, self.test_transform)
+        km_test_unlabeled_ds = AugmentationDatasetWrapper(km_test_unlabeled_remap, self.test_transform)
+        nc_test_unlabeled_ds = AugmentationDatasetWrapper(nc_test_unlabeled_remap, self.test_transform)
+
+        km_test_labeled_ds = SourceTaggingDataset(km_test_labeled_ds, "labeled")
+        km_test_unlabeled_ds = SourceTaggingDataset(km_test_unlabeled_ds, "unlabeled")
+        nc_test_unlabeled_ds = SourceTaggingDataset(nc_test_unlabeled_ds, "unlabeled")
+
+        joint_dataset = ConcatDataset([
+            EvalDatasetWrapper(km_test_labeled_ds),
+            EvalDatasetWrapper(km_test_unlabeled_ds),
+            EvalDatasetWrapper(nc_test_unlabeled_ds),
+        ])
+
+        logger.info(
+            f"[OCTCategoryDiscoveryLoader] True test set (never seen during training or checkpoint selection)"
+            f"NineClasses(test)={len(nc_test.dataset)} "
+            f"Kermany labeled={len(km_test_labeled_raw)} unlabeled={len(km_test_unlabeled_raw)} "
+            f"total={len(joint_dataset)}"
+        )
+
+        return DataLoader(
+            joint_dataset, batch_size=self.kermany_builder.batch_size, shuffle=False,
+            num_workers=self.kermany_builder.num_workers, pin_memory=self.kermany_builder.pin_memory,
+        )
     def build_joint_test_full_loader(self):
         #  joint eval set from the WHOLE of each source (train + val + test) 
  

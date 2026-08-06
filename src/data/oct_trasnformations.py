@@ -813,14 +813,15 @@ class Speckler(RandomizableTransform):
         depth_scaling = torch.linspace(1.0, self._depth_factor, height, device=device)
         depth_scaling = depth_scaling.view(1, 1, height, 1).expand_as(img)
         
-        # get gamma noise
+        # get gamma noise # PABLO MOD
+        b, c, height, width = img.shape
         gamma_noise = torch.from_numpy(
             self.R.gamma(
                 shape=self._shape_param,
                 scale=self._scale_param,
-                size=img.shape
+                size=(b, 1, height, width) 
             )
-        ).to(device=device, dtype=img.dtype)
+        ).to(device=device, dtype=img.dtype).expand(b, c, height, width)
         
         # make noise mean = 1 for scaling later
         gamma_noise = gamma_noise / self._shape_param / self._scale_param

@@ -10,47 +10,61 @@ echo "🚀 Starting Experiment Suite..."
 
 echo " Starting Category Discovery Finetune Experiment Suite..."
 
+python -m experiments.category_discovery_v1.run_finetune \
+    experiment=HypViT_CD \
+    fast_dev_run=False \
+    model=vit \
+    space=hyperbolic \
+    optimizer.lr=1e-4 \
+    optimizer.riemannian=False \
+    trainer.early_stopping_patience=10\
+    +loss.temperature=1.0 \
+    +loss.sup_con_weight=0.30 \
+    +loss.n_views=2 \
+    +loss.hyper_start_epoch=0 \
+    +loss.hyper_end_epoch=400 \
+    +loss.hyper_max_weight=0.5 \
+    +loss.contrast_unlabel_only=False \
+    +loss.distance_temperature=2.0 \
+    +loss.distance_sup_temperature=0.07 \
+    +model.grad_from_block=1 \
+    +model.mlp_projector=True \
+    +model.mlp_dim=256 \
+    +model.head_hidden_dim=2048 \
+    +model.head_n_layers=3 \
+    +eval.old_probe_fraction=0.5 \
+    +eval.probe_seed=0 \
+    +eval.old_weight=0.5 \
+    +eval.cluster_on_features=True \
+
 # python -m experiments.category_discovery_v1.run_finetune \
-#     experiment=HypViT_CD \
+#     experiment=HypViT_Kermany \
 #     fast_dev_run=False \
 #     model=vit \
 #     space=hyperbolic \
 #     optimizer.lr=1e-4 \
+#     +optimizer.lr_backbone=1e-5 \
 #     optimizer.riemannian=False \
 #     trainer.early_stopping_patience=null\
 #     +loss.temperature=1.0 \
 #     +loss.sup_con_weight=0.35 \
 #     +loss.n_views=2 \
 #     +loss.hyper_start_epoch=0 \
-#     +loss.hyper_end_epoch=200 \
-#     +loss.hyper_max_weight=1.0 \
+#     +loss.hyper_end_epoch=400 \
+#     +loss.hyper_max_weight=0.5 \
 #     +loss.contrast_unlabel_only=False \
-#     +model.grad_from_block=null \
+#     +loss.distance_temperature=1.0 \
+#     +loss.distance_sup_temperature=0.07 \
+#     +model.grad_from_block=1 \
 #     +model.mlp_projector=True \
 #     +model.mlp_dim=256 \
 #     +model.head_hidden_dim=2048 \
 #     +model.head_n_layers=3 \
+#     +eval.old_probe_fraction=0.5 \
+#     +eval.probe_seed=0 \
+#     +eval.old_weight=0.5 \
+#     +eval.cluster_on_features=True \
 
-python -m experiments.category_discovery_v1.run_finetune \
-    experiment=HypViT_Kermany \
-    fast_dev_run=False \
-    model=vit \
-    space=hyperbolic \
-    optimizer.lr=1e-4 \
-    optimizer.riemannian=False \
-    trainer.early_stopping_patience=null\
-    +loss.temperature=1.0 \
-    +loss.sup_con_weight=0.35 \
-    +loss.n_views=2 \
-    +loss.hyper_start_epoch=60 \
-    +loss.hyper_end_epoch=250 \
-    +loss.hyper_max_weight=0.7 \
-    +loss.contrast_unlabel_only=False \
-    +model.grad_from_block=null \
-    +model.mlp_projector=True \
-    +model.mlp_dim=256 \
-    +model.head_hidden_dim=2048 \
-    +model.head_n_layers=3 \
 
 # python -m experiments.category_discovery_v1.run_finetune \
 #     experiment=EucViT_CD \

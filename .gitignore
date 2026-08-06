@@ -12,6 +12,7 @@
 .private/
 private/
 legacy/
+!experiments/category_discovery_v1/debug
 
 OPTIMA/processed/nineclasses/test/
 OPTIMA/processed/nineclasses/val/
