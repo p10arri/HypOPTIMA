@@ -518,7 +518,7 @@ class Trainer:
         if getattr(self.cfg.optimizer, "riemannian", False):
             self.optimizer = geoopt.optim.RiemannianAdam(trainable_params,
                                                     lr=self.cfg.optimizer.lr,
-                                                    weight_decay=0.0,
+                                                    weight_decay=self.cfg.optimizer.weight_decay,
                                                     stabilize=10
                                                     )
 

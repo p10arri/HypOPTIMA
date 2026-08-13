@@ -22,16 +22,15 @@ from src.utils.enums import Space, TrainingMode, NineClassesLabel
 # Values: Path to the specific .pt file
 # Baseline experiment are treated differently to others
 EXPERIMENTS_TO_EVAL = {
-    "SupervisedE2E": "results/SupervisedE2E_Normal/end-to-end/end-to-end/models/best_model.pt",
-    "EucViT": "results/EucViT_OCTHeavy_DotProduct/EucViT_OCTHeavy_DotProduct_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
-    "SphViT": "results/SphViT_OCTHeavy/SphViT_OCTHeavy_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
+    # "SupervisedE2E": "results/SupervisedE2E_Normal/end-to-end/end-to-end/models/best_model.pt",
+    # "HypViT": "results/HypViT/HypViT_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
+    # "HypViT_RAdam": "results/HypViT/HypViT_LINEVAL_normal_LR1e-3_RiemanAdam/linear_eval/linear_eval/models/best_model.pt",
     "HypViT": "results/HypViT_OCTHeavy/HypViT_OCTHeavy_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
-    "HypViT_RiemanAdam": "results/HypViT_OCTHeavy/HypViT_OCTHeavy_LINEVAL_normal_LR1e-3_Riemannian/linear_eval/linear_eval/models/best_model.pt",
-    "EucViT_Regularized": "results/EucViT_OCTHeavy_Regularization/EucViT_OCTHeavy_Regularization_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
-    "HypViT_Regularized" : "results/HypViT_OCTHeavy_Regularization/HypViT_OCTHeavy_Regularization_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt", 
-    "HypViT_RegularizedRiemanAdam": "results/HypViT_OCTHeavy_Regularization/HypViT_OCTHeavy_Regularization_LINEVAL_normal_LR1e-3_Riemannian/linear_eval/linear_eval/models/best_model.pt",
-    "SphViT_Regularized": "results/SphViT_OCTHeavy_Regularization/SphViT_OCTHeavy_Regularization_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
-    "HypViT_RegularizedGW" : "results/HypViT_OCTHeavy_RegularizationGW/HypViT_OCTHeavy_RegularizationGW_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt", 
+    "EucViT_RegCov": "results/EucViT_RegCovariance/EucViT_RegCovariance_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
+    "SphViT_RegCov": "results/SphViT_RegCovariance/SphViT_RegCovariance_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
+    "HypViT_RegCov" : "results/HypViT_RegCovariance/HypViT_RegCovariance_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt", 
+    # "HypViT_RegCov_RAdam": "results/HypViT_RegCovariance/HypViT_RegCovariance_LINEVAL_normal_LR1e-3_Riemannian/linear_eval/linear_eval/models/best_model.pt",
+    "HypViT_RegGW": "results/HypViT_RegGW/HypViT_RegGW_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
  }
 # ==========================================
 
@@ -356,7 +355,7 @@ def compare_gradcam_grid(experiments_dict, num_samples=5, device="cuda"):
             ax.axis('off')
 
     plt.tight_layout()
-    grid_path = Path("results/plots/gradcam_comparison_grid.png")
+    grid_path = Path("results/plots_regularization/gradcam_comparison_grid.png")
     grid_path.parent.mkdir(parents=True, exist_ok=True)
     plt.savefig(grid_path, bbox_inches='tight', dpi=150)
     plt.close()
@@ -507,7 +506,7 @@ if __name__ == "__main__":
                 comp_viz = Visualizer(space=Space.EUCLIDEAN, experiment="Comparison")
                 comp_viz.plot_roc_auc(
                     all_exp_results, 
-                    path="results/plots/roc_auc_comparison.png",
+                    path="results/plots_regularization/roc_auc_comparison.png",
                     title="Global Per-Class ROC AUC Comparison"
                 )
                 compare_gradcam_grid(EXPERIMENTS_TO_EVAL, num_samples=10)
@@ -537,7 +536,7 @@ if __name__ == "__main__":
             comp_viz = Visualizer(space=Space.EUCLIDEAN, experiment="Comparison")
             comp_viz.plot_roc_auc(
                 all_exp_results3d, 
-                path="results/plots/roc_auc_comparison3d.png",
+                path="results/plots_regularization/roc_auc_comparison3d.png",
                 title="Global Per-Class ROC AUC Comparison - Volumetric Data"
             )
         logger.info("3D Evaluation process finished.")

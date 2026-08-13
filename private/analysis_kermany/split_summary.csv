@@ -1,0 +1,6 @@
+Split,Samples,% of Total
+TRAIN,5585,51.2%
+VAL,4629,42.5%
+TEST,685,6.3%
+TOTAL,10899,100.0%
+FULL CSV,10899,—

@@ -1,0 +1,37 @@
+2026-01-14 13:30:19,899 | INFO | (0008,0008) Image Type                          CS: ['DERIVED', 'PRIMARY']
+2026-01-14 13:30:19,899 | INFO | (0008,0016) SOP Class UID                       UI: Ophthalmic Tomography Image Storage
+2026-01-14 13:30:19,899 | INFO | (0008,0018) SOP Instance UID                    UI: 1.2.276.0.7230010.3.1.4.1029158210.8460.1537797308.728
+2026-01-14 13:30:19,900 | INFO | (0008,0020) Study Date                          DA: '00000000'
+2026-01-14 13:30:19,900 | INFO | (0008,0021) Series Date                         DA: '00000000'
+2026-01-14 13:30:19,900 | INFO | (0008,0022) Acquisition Date                    DA: '00000000'
+2026-01-14 13:30:19,900 | INFO | (0008,0060) Modality                            CS: 'OPT'
+2026-01-14 13:30:19,900 | INFO | (0008,0070) Manufacturer                        LO: 'Heidelberg Engineering'
+2026-01-14 13:30:19,900 | INFO | (0008,2111) Derivation Description              ST: ''
+2026-01-14 13:30:19,901 | INFO | (0010,0010) Patient's Name                      PN: '00000000'
+2026-01-14 13:30:19,901 | INFO | (0010,0020) Patient ID                          LO: '00000000'
+2026-01-14 13:30:19,901 | INFO | (0010,0030) Patient's Birth Date                DA: '00000000'
+2026-01-14 13:30:19,901 | INFO | (0010,0040) Patient's Sex                       CS: 'U'
+2026-01-14 13:30:19,901 | INFO | (0010,1010) Patient's Age                       AS: '000Y'
+2026-01-14 13:30:19,901 | INFO | (0018,0088) Spacing Between Slices              DS: '0.121042'
+2026-01-14 13:30:19,901 | INFO | (0020,000D) Study Instance UID                  UI: 1.2.276.0.7230010.3.1.4.1029158210.8460.1537797308.729
+2026-01-14 13:30:19,902 | INFO | (0020,000E) Series Instance UID                 UI: 1.2.276.0.7230010.3.1.4.1029158210.8460.1537797308.730
+2026-01-14 13:30:19,902 | INFO | (0020,0010) Study ID                            SH: '0'
+2026-01-14 13:30:19,902 | INFO | (0020,0011) Series Number                       IS: '0'
+2026-01-14 13:30:19,902 | INFO | (0020,0012) Acquisition Number                  IS: '0'
+2026-01-14 13:30:19,902 | INFO | (0020,0060) Laterality                          CS: 'OS'
+2026-01-14 13:30:19,902 | INFO | (0022,0015) Acquisition Device Type Code Sequen SQ: <Sequence, length 1>
+2026-01-14 13:30:19,902 | INFO | (0022,0031) Ophthalmic Frame Location Sequence  SQ: <Sequence, length 49>
+2026-01-14 13:30:19,903 | INFO | (0028,0004) Photometric Interpretation          CS: 'MONOCHROME2'
+2026-01-14 13:30:19,903 | INFO | (0028,0008) Number of Frames                    IS: '49'
+2026-01-14 13:30:19,903 | INFO | (0028,0010) Rows                                US: 496
+2026-01-14 13:30:19,903 | INFO | (0028,0011) Columns                             US: 512
+2026-01-14 13:30:19,903 | INFO | (0028,0030) Pixel Spacing                       DS: [0.011348, 0.003872]
+2026-01-14 13:30:19,903 | INFO | (0028,0100) Bits Allocated                      US: 16
+2026-01-14 13:30:19,903 | INFO | (0028,0101) Bits Stored                         US: 16
+2026-01-14 13:30:19,903 | INFO | (0028,0102) High Bit                            US: 15
+2026-01-14 13:30:19,904 | INFO | (0028,0103) Pixel Representation                US: 0
+2026-01-14 13:30:19,904 | INFO | (0029,0010) Private Creator                     LO: 'VRC'
+2026-01-14 13:30:19,904 | WARNING | The value length (82) exceeds the maximum length of 64 allowed for VR LO.
+2026-01-14 13:30:19,904 | INFO | (0029,1001) Private tag data                    LO: '52172932-25-ATDDYDAAVAAQAGAMAECAEJASE+BILAUVFJXNBKNTWXNCNJMFFFTZNRHMRVLUJND+NWMCMT'
+2026-01-14 13:30:19,905 | INFO | (0040,0260) Performed Protocol Code Sequence    SQ: <Sequence, length 1>
+2026-01-14 13:30:19,905 | INFO | (7FE0,0010) Pixel Data                          OW: Array of 24887296 elements
