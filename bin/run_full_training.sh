@@ -10,19 +10,19 @@ echo "🚀 Starting Experiment Suite..."
 # Fixed Weight Decay
 WEIGHTDECAY="1e-4"
 
-# ### ----- Supervised End-to-End -----
-# # SupervisedE2E
-# python main.py experiment=SupervisedE2E_Normal \
-#     fast_dev_run=False \
-#     model=vit \
-#     space=euclidean \
-#     augmentations=normal \
-#     training_mode=supervised \
-#     stage_name=end-to-end \
-#     optimizer.lr=1e-4 \
-#     optimizer.weight_decay=$WEIGHTDECAY \
-#     trainer.epochs=300 \
-#     optimizer.warmup_epochs=30 \
+### ----- Supervised End-to-End -----
+# SupervisedE2E
+python main.py experiment=SupervisedE2E_Normal_bias \
+    fast_dev_run=False \
+    model=vit \
+    space=euclidean \
+    augmentations=normal \
+    training_mode=supervised \
+    stage_name=end-to-end \
+    optimizer.lr=1e-4 \
+    optimizer.weight_decay=$WEIGHTDECAY \
+    trainer.epochs=300 \
+    optimizer.warmup_epochs=30 \
 
 # ## ----- Contrastive Pretraining -----
 
@@ -39,7 +39,7 @@ WEIGHTDECAY="1e-4"
 #     optimizer.warmup_epochs=15 \
 #     trainer.early_stopping_patience=null \
 
-# python main.py experiment=EucViT_OCTHeavy_DotProduct \
+# python main.py experiment=EucViT \
 #     fast_dev_run=False \
 #     model=vit \
 #     space=euclidean \
@@ -51,7 +51,7 @@ WEIGHTDECAY="1e-4"
 #     optimizer.warmup_epochs=15 \
 #     trainer.early_stopping_patience=null \
 
-# # Spherical ViT
+# Spherical ViT
 # python main.py experiment=SphViT_Heavy \
 #     fast_dev_run=False \
 #     model=vit \

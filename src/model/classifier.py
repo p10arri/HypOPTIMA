@@ -21,7 +21,7 @@ class EuclideanClassifier(nn.Module):
         self.embed_dim = embed_dim
         self.num_classes = num_classes
 
-        self.fc = nn.Linear(embed_dim, num_classes, bias=False)
+        self.fc = nn.Linear(embed_dim, num_classes, bias=True)
 
     def forward(self, x: torch.Tensor):
         logits = self.fc(x)

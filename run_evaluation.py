@@ -22,11 +22,10 @@ from src.utils.enums import Space, TrainingMode, NineClassesLabel
 # Values: Path to the specific .pt file
 # Baseline experiment are treated differently to others
 EXPERIMENTS_TO_EVAL = {
-    "SupervisedE2E": "results/SupervisedE2E_Normal/end-to-end/end-to-end/models/best_model.pt",
-    "EucViT": "results/EucViT_OCTHeavy_DotProduct/EucViT_OCTHeavy_DotProduct_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
+    "SupervisedE2E": "results/SupervisedE2E_Normal_bias/end-to-end/end-to-end/models/best_model.pt",
+    "EucViT": "results/EucViT_OCTHeavy/EucViT_OCTHeavy_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
     "SphViT": "results/SphViT_OCTHeavy/SphViT_OCTHeavy_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
     "HypViT": "results/HypViT_OCTHeavy/HypViT_OCTHeavy_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
-    "HypViT_RiemanAdam": "results/HypViT_OCTHeavy/HypViT_OCTHeavy_LINEVAL_normal_LR1e-3_Riemannian/linear_eval/linear_eval/models/best_model.pt",
  }
 # ==========================================
 
