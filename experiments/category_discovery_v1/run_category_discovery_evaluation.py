@@ -30,10 +30,10 @@ EXPERIMENTS_TO_EVAL = {
     # "HypViT_CD": "results/HypViT_OCTHeavy/pretrain/pretrain/models/best_model.pt",
     # "HypViT_Kermany": "results/HypViT_Kermany/pretrain/pretrain/models/best_model.pt",
     # "HypSelEx_CD": "results/HypSelEx_CD/pretrain/category_discovery_selex/models/best_model_hypselex.pt",
-    # "EucViT_CD_finetuned": "results/EucViT_CD/pretrain/category_discovery_finetune/models/best_model.pt",
-    # "SphViT_CD_finetuned": "results/SphViT_CD/pretrain/category_discovery_finetune/models/best_model.pt",
-    # "HypViT_CD_finetuned": "results/HypViT_CD/pretrain/category_discovery_finetune/models/best_model.pt",
-    "HypViT_Kermany_finetuned": "results/HypViT_Kermany/pretrain/category_discovery_finetune/models/best_model.pt",
+    # "EucViT": "results/EucViT_CD/pretrain/category_discovery_finetune/models/best_model.pt",
+    # "SphViT": "results/SphViT_CD/pretrain/category_discovery_finetune/models/best_model.pt",
+    # "HypViT": "results/HypViT_CD/pretrain/category_discovery_finetune/models/best_model.pt",
+    "HypViT_Kermany": "results/HypViT_Kermany/pretrain/category_discovery_finetune/models/best_model.pt",
 }
 
 # ==========================================

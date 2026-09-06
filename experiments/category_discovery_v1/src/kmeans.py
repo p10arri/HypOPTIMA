@@ -109,8 +109,10 @@ class EuclideanKMeans(BaseEstimator, ClusterMixin):
                     self.centroids_[k] = X[cluster_mask].mean(axis=0)
 
             center_shift = np.linalg.norm(self.centroids_ - old_centroids)
-            min_distances = np.min(distances, axis=1)
-            self.inertia_ = np.sum(min_distances ** 2)
+            # min_distances = np.min(distances, axis=1)
+            # self.inertia_ = np.sum(min_distances ** 2)
+            assigned_distances = distances[np.arange(n_samples), labels]
+            self.inertia_ = np.sum(assigned_distances ** 2)
 
             logger.debug(
                 f"[EuclideanKMeans] Iter={epoch} | Shift={center_shift:.6f} | Inertia={self.inertia_:.4f}"
@@ -200,8 +202,10 @@ class SphericalKMeans(BaseEstimator, ClusterMixin):
                     self.centroids_[k] = mean_vector / (np.linalg.norm(mean_vector) + 1e-9)
 
             center_shift = np.linalg.norm(self.centroids_ - old_centroids)
-            min_distances = np.min(distances, axis=1)
-            self.inertia_ = np.sum(min_distances ** 2)
+            # min_distances = np.min(distances, axis=1)
+            # self.inertia_ = np.sum(min_distances ** 2)
+            assigned_distances = distances[np.arange(n_samples), labels]
+            self.inertia_ = np.sum(assigned_distances)
 
             logger.debug(
                 f"[SphericalKMeans] Iter={epoch} | Shift={center_shift:.6f} | Inertia={self.inertia_:.4f}"
@@ -332,8 +336,10 @@ class HyperbolicKMeans(BaseEstimator, ClusterMixin):
 
                 self.centroids_ = self.manifold.projx(self.centroids_)
                 center_shift = self.manifold.dist(self.centroids_, old_centroids).mean().item()
-                min_distances = torch.min(distances, dim=1)[0]
-                self.inertia_ = torch.sum(min_distances ** 2).item()
+                # min_distances = torch.min(distances, dim=1)[0]
+                # self.inertia_ = torch.sum(min_distances ** 2).item()
+                assigned_distances = distances[torch.arange(n_samples), labels]
+                self.inertia_ = torch.sum(assigned_distances ** 2).item()
 
                 logger.debug(
                     f"[HyperbolicKMeans] Iter={epoch} | Shift={center_shift:.6f} | Inertia={self.inertia_:.4f}"

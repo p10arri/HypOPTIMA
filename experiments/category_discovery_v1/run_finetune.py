@@ -153,7 +153,7 @@ def main(cfg: DictConfig):
     # Loss
     loss_fn = CategoryDiscoveryLoss(
         space=space,
-        curvature=getattr(cfg.space, "curvature"),
+        curvature=getattr(cfg.space, "curvature", 0.0),
         n_epochs=int(cfg.trainer.epochs),
         temperature=getattr(cfg.loss, "temperature", 1.0),
         sup_temperature=getattr(cfg.loss, "sup_temperature", 0.07),

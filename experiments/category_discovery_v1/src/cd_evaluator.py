@@ -227,7 +227,7 @@ class CategoryDiscoveryEvaluator:
             curvature=curvature if curvature is not None else 0.0,
             max_iterations=100,
             device=str(self.device),
-            n_init=5,
+            n_init=15, #5
         )
         semi_km.fit_mix(u_feats=u_feats, l_feats=l_feats, l_targets=l_targets, seed=self.probe_seed)
 
