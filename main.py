@@ -96,8 +96,8 @@ def main(cfg: DictConfig):
     loss_fn = get_loss(cfg, training_mode=training_mode)
 
     optimizer = torch.optim.AdamW(
-            model.parameters(), 
-            lr=cfg.optimizer.lr, 
+            [p for n, p in model.named_parameters() if "isp_c" not in n],
+            lr=cfg.optimizer.lr,
             weight_decay=cfg.optimizer.weight_decay
         )
 

@@ -32,6 +32,12 @@ def seed_all(seed):
     logger.info(f"Set random seed to {seed}")
 
 
+def freeze_curvature(module: nn.Module) -> None:
+    """Keep all geoopt curvatures (stored as `isp_c`) fixed."""
+    for name, param in module.named_parameters():
+        if "isp_c" in name:
+            param.requires_grad = False
+
 class Trainer:
     def __init__(self, 
                 cfg: DictConfig, 
@@ -415,11 +421,17 @@ class Trainer:
             # Metrics
             avg_train_loss = epoch_loss / len(self.train_loader)
             if self.wandb: 
+                # wandb.log({f"{self.log_prefix}train/epoch_loss": avg_train_loss,
+                #             "stage": self.training_stage,
+                #             self.prefix_epoch: epoch,
+                #         })
+                curv = {f"{self.log_prefix}train/curvature/{n.replace('.isp_c', '')}":
+                        torch.nn.functional.softplus(p).item()
+                        for n, p in self.model.named_parameters() if "isp_c" in n}
                 wandb.log({f"{self.log_prefix}train/epoch_loss": avg_train_loss,
-                            "stage": self.training_stage,
-                            self.prefix_epoch: epoch,
-                        })
-
+                           "stage": self.training_stage,
+                           self.prefix_epoch: epoch,
+                           **curv})
             if self.scheduler:
                 self.scheduler.step()
                 if self.wandb:
@@ -451,18 +463,16 @@ class Trainer:
         If freeze is False: Everything (including the classifier) is trainable.
         """
         if freeze:
-            self.model.requires_grad_(False)     
-
-            # Unfreeze ONLY the classification head
+            self.model.requires_grad_(False)
             if self.model.classifier is not None:
                 self.model.classifier.requires_grad_(True)
                 logger.info("MODE: Linear Evaluation. Backbone & Projector are FROZEN. Training ONLY the Classifier.")
             else:
                 logger.warning("Attempted to freeze backbone, but no classifier was found to unfreeze!")
-        
+            freeze_curvature(self.model)          # <-- add
         else:
-            # Everything is trainable
             self.model.requires_grad_(True)
+            freeze_curvature(self.model)          # <-- add
             logger.info("MODE: Full Fine-tuning. Everything is UNFROZEN.")
 
         # Debug trainable layers
@@ -478,6 +488,7 @@ class Trainer:
         # Ensure all parameters are trainable
         for param in self.model.parameters():
             param.requires_grad = True
+        freeze_curvature(self.model)
             
         self.train(num_epochs, is_3d=is_3d)
         if self.wandb and finish_wandb_run:

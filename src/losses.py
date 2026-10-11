@@ -25,7 +25,7 @@ def get_loss(cfg, training_mode: TrainingMode) -> nn.Module:
         # Mapping for regularized losses
         base_params = {"space": space, "curvature": curvature, "thau": thau}
         reg_map = {
-            "covariance": (PairwiseCELossRegularized, {"lambda_cov": 0.05}),
+            "covariance": (PairwiseCELossRegularized, {"lambda_cov": 1.0}),
             "gw": (PairwiseCELossRegularizedGW, {"lambda_gw": 0.5})
         }
         if not reg_type:

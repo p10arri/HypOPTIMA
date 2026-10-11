@@ -23,14 +23,11 @@ from src.utils.enums import Space, TrainingMode, NineClassesLabel
 # Baseline experiment are treated differently to others
 EXPERIMENTS_TO_EVAL = {
     # "SupervisedE2E": "results/SupervisedE2E_Normal/end-to-end/end-to-end/models/best_model.pt",
-    # "HypViT": "results/HypViT/HypViT_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
-    # "HypViT_RAdam": "results/HypViT/HypViT_LINEVAL_normal_LR1e-3_RiemanAdam/linear_eval/linear_eval/models/best_model.pt",
     "HypViT": "results/HypViT_OCTHeavy/HypViT_OCTHeavy_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
-    "EucViT_RegCov": "results/EucViT_RegCovariance/EucViT_RegCovariance_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
-    "SphViT_RegCov": "results/SphViT_RegCovariance/SphViT_RegCovariance_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
-    "HypViT_RegCov" : "results/HypViT_RegCovariance/HypViT_RegCovariance_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt", 
-    # "HypViT_RegCov_RAdam": "results/HypViT_RegCovariance/HypViT_RegCovariance_LINEVAL_normal_LR1e-3_Riemannian/linear_eval/linear_eval/models/best_model.pt",
-    "HypViT_RegGW": "results/HypViT_RegGW/HypViT_RegGW_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
+    "EucViT_RegCov": "results/EucViT_RegCovariance_v2/EucViT_RegCovariance_v2_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
+    "SphViT_RegCov": "results/SphViT_RegCovariance_v2/SphViT_RegCovariance_v2_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
+    "HypViT_RegCov" : "results/HypViT_RegCovariance_v2/HypViT_RegCovariance_v2_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt", 
+    "HypViT_RegGW": "results/HypViT_RegGW_v2/HypViT_RegGW_v2_LINEVAL_normal_LR1e-3/linear_eval/linear_eval/models/best_model.pt",
  }
 # ==========================================
 
