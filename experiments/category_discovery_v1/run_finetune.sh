@@ -123,3 +123,5 @@ python -m experiments.category_discovery_v1.run_finetune \
     +eval.probe_seed=0 \
     +eval.old_weight=0.5 \
     +eval.cluster_on_features=False \
+
+python -m experiments.category_discovery_v1.run_category_discovery_evaluation

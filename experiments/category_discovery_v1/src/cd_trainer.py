@@ -6,6 +6,8 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 from torch.optim import Optimizer
 from torch.optim.lr_scheduler import _LRScheduler
+import torch.nn.functional as F
+
 
 from tqdm import tqdm
 from omegaconf import DictConfig, OmegaConf
@@ -22,6 +24,7 @@ from src.evaluator import Evaluator
 from experiments.category_discovery_v1.src.cd_evaluator import CategoryDiscoveryEvaluator
 from src.utils.enums import UnifiedLabelMap
 
+
 def seed_all(seed):
     """Set random seeds for reproducibility."""
     np.random.seed(seed)
@@ -33,6 +36,23 @@ def seed_all(seed):
     torch.backends.cudnn.benchmark = False
     logger.info(f"Set random seed to {seed}")
 
+def freeze_curvature(module: nn.Module) -> List[str]:
+    """Freeze every geoopt curvature parameter (isp_c, c = softplus(isp_c))."""
+    frozen = []
+    for name, p in module.named_parameters():
+        if "isp_c" in name:
+            p.requires_grad = False
+            frozen.append(name)
+    return frozen
+
+@torch.no_grad()
+def get_curvatures(module: nn.Module) -> Dict[str, float]:
+    """Current curvature value(s) c = softplus(isp_c) of every manifold in the module."""
+    return {
+        name.replace(".isp_c", ""): F.softplus(p).item()
+        for name, p in module.named_parameters()
+        if "isp_c" in name
+    }
 
 class CategoryDiscoveryTrainer:
     def __init__(self, 
@@ -572,12 +592,13 @@ class CategoryDiscoveryTrainer:
             emb_norm_l = torch.norm(z_l1, dim=-1).mean().item()
             emb_norm_u = torch.norm(z_u1, dim=-1).mean().item()
 
-            # DEBUG
-            c = self.curvature if self.curvature else 1e-9
+            # Curvature actually used by the projector (falls back to cfg if no manifold param)
+            curvatures = get_curvatures(self.model)
+            c_proj = next(iter(curvatures.values()), None)
+            c = c_proj if c_proj is not None else (self.curvature if self.curvature else 1e-9)
+
             radius = 1.0 / math.sqrt(c)
-            all_norms = torch.cat([
-                torch.norm(z_l1, dim=-1), torch.norm(z_u1, dim=-1)
-            ])
+            all_norms = torch.cat([torch.norm(z_l1, dim=-1), torch.norm(z_u1, dim=-1)])
             max_norm = all_norms.max().item()
             lambda_vals = 2.0 / (1.0 - c * all_norms.pow(2).clamp(max=1.0 / c - 1e-6))
 
@@ -586,9 +607,10 @@ class CategoryDiscoveryTrainer:
             "embedding_norm_unlabeled": emb_norm_u,
             "grad_norm": grad_norm.item() if torch.is_tensor(grad_norm) else grad_norm,
             "embedding_max_norm": max_norm,
-            "embedding_max_norm_frac_of_radius": max_norm / radius,# >0.85-0.9 the danger zone
+            "embedding_max_norm_frac_of_radius": max_norm / radius,
             "conformal_factor_mean": lambda_vals.mean().item(),
             "conformal_factor_max": lambda_vals.max().item(),
+            **{f"curvature/{k}": v for k, v in curvatures.items()},
         })
         return loss.item(), stats
 
@@ -602,7 +624,8 @@ class CategoryDiscoveryTrainer:
         """
         if grad_from_block is None:
             model.requires_grad_(True)
-            logger.info("[finetune] Full finetune — all parameters trainable.")
+            freeze_curvature(model)
+            logger.info("[finetune] Full finetune — all parameters trainable (curvature frozen).")
             return
 
         model.backbone.requires_grad_(False)
@@ -643,6 +666,11 @@ class CategoryDiscoveryTrainer:
         if getattr(model, "classifier", None) is not None:
             model.classifier.requires_grad_(True)
 
+        # Curvature is a fixed hyperparameter: re-freeze after requires_grad_(True)
+        frozen = freeze_curvature(model)
+        if frozen:
+            logger.info(f"[finetune] curvature frozen: {frozen} | values={get_curvatures(model)}")
+
         n_train = sum(p.requires_grad for p in model.parameters())
         logger.info(f"[finetune] grad_from_block={grad_from_block} (last-N-blocks mode) | "
                     f"trainable tensors={n_train}")
@@ -675,6 +703,7 @@ class CategoryDiscoveryTrainer:
                 self.prefix_globalstep: self.global_step,
                 f"{self.log_prefix}eval/score": score,
                 **{f"{self.log_prefix}{k}": v for k, v in loggable.items()},
+                **{f"{self.log_prefix}eval/curvature/{k}": v for k, v in get_curvatures(self.model).items()},
             })
 
         # logger.info(

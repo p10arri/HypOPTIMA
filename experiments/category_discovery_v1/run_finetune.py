@@ -16,7 +16,7 @@ from experiments.category_discovery_v1.src.kermany_dataset_builder import Kerman
 from experiments.category_discovery_v1.src.joint_loader import OCTCategoryDiscoveryLoader
 from experiments.category_discovery_v1.src.cd_losses import CategoryDiscoveryLoss
 from experiments.category_discovery_v1.src.cd_model_builder import build_model_cd
-from experiments.category_discovery_v1.src.cd_trainer import CategoryDiscoveryTrainer, seed_all
+from experiments.category_discovery_v1.src.cd_trainer import CategoryDiscoveryTrainer, seed_all, freeze_curvature, get_curvatures
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -150,6 +150,11 @@ def main(cfg: DictConfig):
     grad_from_block = OmegaConf.select(cfg, "model.grad_from_block", default=None)
     CategoryDiscoveryTrainer.set_backbone_finetune(model, grad_from_block)
 
+    freeze_curvature(model)
+    trainable_curv = [n for n, p in model.named_parameters() if "isp_c" in n and p.requires_grad]
+    assert not trainable_curv, f"[finetune] curvature still trainable: {trainable_curv}"
+    logger.info(f"[finetune] curvature at start: {get_curvatures(model)}")
+
     # Loss
     loss_fn = CategoryDiscoveryLoss(
         space=space,
@@ -169,9 +174,9 @@ def main(cfg: DictConfig):
 
     # Splitted optimizer over TRAINABLE params only
     backbone_params = [p for n, p in model.named_parameters()
-                if p.requires_grad and n.startswith("backbone.")]
+                       if p.requires_grad and n.startswith("backbone.") and "isp_c" not in n]
     head_params = [p for n, p in model.named_parameters()
-                if p.requires_grad and not n.startswith("backbone.")]
+                   if p.requires_grad and not n.startswith("backbone.") and "isp_c" not in n]
 
     lr_backbone = OmegaConf.select(cfg, "optimizer.lr_backbone", default=cfg.optimizer.lr)
     lr_head = cfg.optimizer.lr
