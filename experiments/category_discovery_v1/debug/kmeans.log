@@ -1,0 +1,109 @@
+2026-07-29 15:45:06.430 | INFO     | __main__:test_1_fit_mix_shapes:270 - ============================================================
+2026-07-29 15:45:06.430 | INFO     | __main__:test_1_fit_mix_shapes:271 - TEST 1 — fit_mix output shapes and types (Euclidean)
+2026-07-29 15:45:06.430 | INFO     | __main__:test_1_fit_mix_shapes:272 - ============================================================
+2026-07-29 15:45:06.432 | INFO     | __main__:test_1_fit_mix_shapes:293 -   labels_=(160,) centers=(4, 8) — OK
+2026-07-29 15:45:06.432 | INFO     | __main__:test_2_label_ordering:301 - ============================================================
+2026-07-29 15:45:06.432 | INFO     | __main__:test_2_label_ordering:302 - TEST 2 — labeled rows come first and keep their targets
+2026-07-29 15:45:06.433 | INFO     | __main__:test_2_label_ordering:303 - ============================================================
+2026-07-29 15:45:06.433 | INFO     | __main__:test_2_label_ordering:322 -   labeled rows pinned to ground-truth clusters — OK
+2026-07-29 15:45:06.433 | INFO     | __main__:test_3_recovers_separated_blobs:330 - ============================================================
+2026-07-29 15:45:06.433 | INFO     | __main__:test_3_recovers_separated_blobs:331 - TEST 3 — recovers well-separated blobs across spaces
+2026-07-29 15:45:06.433 | INFO     | __main__:test_3_recovers_separated_blobs:332 - ============================================================
+2026-07-29 15:45:06.434 | INFO     | __main__:test_3_recovers_separated_blobs:353 -   [euclidean] cluster_acc=1.0000
+2026-07-29 15:45:06.435 | INFO     | __main__:test_3_recovers_separated_blobs:353 -   [spherical] cluster_acc=1.0000
+2026-07-29 15:45:07.796 | INFO     | __main__:test_3_recovers_separated_blobs:353 -   [hyperbolic] cluster_acc=1.0000
+2026-07-29 15:45:07.796 | INFO     | __main__:test_3_recovers_separated_blobs:361 -   all spaces recover well-separated blobs — OK
+2026-07-29 15:45:07.796 | INFO     | __main__:test_4_reference_kwargs_swallowed:369 - ============================================================
+2026-07-29 15:45:07.796 | INFO     | __main__:test_4_reference_kwargs_swallowed:370 - TEST 4 — reference call signature kwargs are swallowed
+2026-07-29 15:45:07.796 | INFO     | __main__:test_4_reference_kwargs_swallowed:371 - ============================================================
+2026-07-29 15:45:07.869 | INFO     | __main__:test_4_reference_kwargs_swallowed:390 -   extra kwargs accepted without error — OK
+2026-07-29 15:45:07.869 | INFO     | __main__:test_5_degenerate_tiny_labeled_set:398 - ============================================================
+2026-07-29 15:45:07.869 | INFO     | __main__:test_5_degenerate_tiny_labeled_set:399 - TEST 5 — degenerate case: tiny labeled set
+2026-07-29 15:45:07.869 | INFO     | __main__:test_5_degenerate_tiny_labeled_set:400 - ============================================================
+2026-07-29 15:45:07.871 | INFO     | __main__:test_5_degenerate_tiny_labeled_set:416 -   single labeled sample handled — OK
+2026-07-29 15:45:07.871 | INFO     | __main__:test_6_space_specific_centroid_geometry:424 - ============================================================
+2026-07-29 15:45:07.871 | INFO     | __main__:test_6_space_specific_centroid_geometry:425 - TEST 6 — centroids respect each space's geometric constraints
+2026-07-29 15:45:07.871 | INFO     | __main__:test_6_space_specific_centroid_geometry:426 - ============================================================
+2026-07-29 15:45:07.871 | INFO     | __main__:test_6_space_specific_centroid_geometry:442 -   [euclidean] centers shape=(4, 8), finite, unconstrained norm — OK
+2026-07-29 15:45:07.872 | INFO     | __main__:test_6_space_specific_centroid_geometry:454 -   [spherical] all centroid norms ≈ 1.0 (max dev=3.92e-08) — OK
+2026-07-29 15:45:07.945 | INFO     | __main__:test_6_space_specific_centroid_geometry:470 -   [hyperbolic] all centroids inside ball (max||c||=3.9971 < 4.4721) — OK
+2026-07-29 15:45:07.945 | INFO     | __main__:test_7_curvature_plumbing:478 - ============================================================
+2026-07-29 15:45:07.946 | INFO     | __main__:test_7_curvature_plumbing:479 - TEST 7 — curvature plumbed to hyperbolic, dropped elsewhere
+2026-07-29 15:45:07.946 | INFO     | __main__:test_7_curvature_plumbing:480 - ============================================================
+2026-07-29 15:45:08.008 | INFO     | __main__:test_7_curvature_plumbing:510 -   curvature forwarded to hyperbolic only — OK
+2026-07-29 15:45:08.008 | INFO     | __main__:test_8_known_centers_recovery:518 - ============================================================
+2026-07-29 15:45:08.008 | INFO     | __main__:test_8_known_centers_recovery:519 - TEST 8 — clusters land at known, hand-placed centers
+2026-07-29 15:45:08.008 | INFO     | __main__:test_8_known_centers_recovery:520 - ============================================================
+2026-07-29 15:45:08.009 | INFO     | __main__:test_8_known_centers_recovery:573 -   all 4 centroids matched known centers (max dist=0.074); unlabeled classes 2,3 discovered — OK
+2026-07-29 15:45:08.009 | INFO     | __main__:test_9_unsupervised_hierarchical_recovery:584 - ============================================================
+2026-07-29 15:45:08.009 | INFO     | __main__:test_9_unsupervised_hierarchical_recovery:585 - TEST 9 — hierarchical dummy data: fully unsupervised recovery
+2026-07-29 15:45:08.009 | INFO     | __main__:test_9_unsupervised_hierarchical_recovery:586 - ============================================================
+2026-07-29 15:45:08.012 | INFO     | __main__:test_9_unsupervised_hierarchical_recovery:610 -   [euclidean] fine_cluster_acc=0.8481 | errors=41 | sibling_error_rate=0.7317 (chance level ≈ 0.250)
+2026-07-29 15:45:08.013 | INFO     | __main__:test_9_unsupervised_hierarchical_recovery:610 -   [spherical] fine_cluster_acc=0.7037 | errors=80 | sibling_error_rate=0.7500 (chance level ≈ 0.250)
+2026-07-29 15:45:08.399 | INFO     | __main__:test_9_unsupervised_hierarchical_recovery:610 -   [hyperbolic] fine_cluster_acc=1.0000 | errors=0 | sibling_error_rate=1.0000 (chance level ≈ 0.250)
+2026-07-29 15:45:08.399 | ERROR    | __main__:<module>:973 - FAILED: test_9_unsupervised_hierarchical_recovery -> hierarchical fine-grained recovery failed for: [('euclidean', 'fine_acc=0.8481'), ('spherical', 'fine_acc=0.7037')]
+2026-07-29 15:45:08.399 | INFO     | __main__:test_9b_unsupervised_hierarchical_recovery_multiseed:632 - ============================================================
+2026-07-29 15:45:08.399 | INFO     | __main__:test_9b_unsupervised_hierarchical_recovery_multiseed:633 - TEST 9b — hierarchical recovery across multiple data seeds (single init each)
+2026-07-29 15:45:08.399 | INFO     | __main__:test_9b_unsupervised_hierarchical_recovery_multiseed:634 - ============================================================
+2026-07-29 15:45:08.409 | INFO     | __main__:test_9b_unsupervised_hierarchical_recovery_multiseed:651 -   [euclidean] single-init acc across 5 data seeds: mean=0.9104 min=0.8370 max=0.9963 (['0.848', '0.874', '0.996', '0.996', '0.837'])
+2026-07-29 15:45:08.417 | INFO     | __main__:test_9b_unsupervised_hierarchical_recovery_multiseed:651 -   [spherical] single-init acc across 5 data seeds: mean=0.7526 min=0.6889 max=0.8333 (['0.704', '0.719', '0.833', '0.689', '0.819'])
+2026-07-29 15:45:09.142 | INFO     | __main__:test_9b_unsupervised_hierarchical_recovery_multiseed:651 -   [hyperbolic] single-init acc across 5 data seeds: mean=0.9089 min=0.8407 max=1.0000 (['1.000', '0.859', '0.993', '0.841', '0.852'])
+2026-07-29 15:45:09.142 | INFO     | __main__:test_10_semisup_hierarchical_seed_probe_new:661 - ============================================================
+2026-07-29 15:45:09.142 | INFO     | __main__:test_10_semisup_hierarchical_seed_probe_new:662 - TEST 10 — semi-sup hierarchical: seed/probe/new, GeometricSemiSupKMeans
+2026-07-29 15:45:09.142 | INFO     | __main__:test_10_semisup_hierarchical_seed_probe_new:663 - ============================================================
+2026-07-29 15:45:09.150 | INFO     | __main__:test_10_semisup_hierarchical_seed_probe_new:707 -   [euclidean] seed(pinned)=1.0000 probe(held-out old)=1.0000 new=1.0000
+2026-07-29 15:45:09.157 | INFO     | __main__:test_10_semisup_hierarchical_seed_probe_new:707 -   [spherical] seed(pinned)=1.0000 probe(held-out old)=0.9778 new=0.8333
+2026-07-29 15:45:09.157 | INFO     | __main__:_log_new_class_confusion:186 -   [spherical] per-class confusion among 'new' points:
+2026-07-29 15:45:09.157 | INFO     | __main__:_log_new_class_confusion:199 -       true_class= 3 (n= 30) -> predicted: 3:30
+2026-07-29 15:45:09.158 | INFO     | __main__:_log_new_class_confusion:199 -       true_class= 4 (n= 30) -> predicted: 4:30
+2026-07-29 15:45:09.158 | INFO     | __main__:_log_new_class_confusion:199 -       true_class= 5 (n= 30) -> predicted: 5:30
+2026-07-29 15:45:09.158 | INFO     | __main__:_log_new_class_confusion:199 -       true_class= 6 (n= 30) -> predicted: 6:30
+2026-07-29 15:45:09.158 | INFO     | __main__:_log_new_class_confusion:199 -       true_class= 7 (n= 30) -> predicted: 7:30
+2026-07-29 15:45:09.158 | INFO     | __main__:_log_new_class_confusion:199 -       true_class= 8 (n= 30) -> predicted: 7:30  <-- MERGED
+2026-07-29 15:45:09.158 | INFO     | __main__:_log_new_class_confusion:210 -       -> class 8 mostly (30/30) absorbed into class 7 [same parent (sibling)]
+2026-07-29 15:45:09.844 | INFO     | __main__:test_10_semisup_hierarchical_seed_probe_new:707 -   [hyperbolic] seed(pinned)=1.0000 probe(held-out old)=1.0000 new=0.8333
+2026-07-29 15:45:09.844 | INFO     | __main__:_log_new_class_confusion:186 -   [hyperbolic] per-class confusion among 'new' points:
+2026-07-29 15:45:09.844 | INFO     | __main__:_log_new_class_confusion:199 -       true_class= 3 (n= 30) -> predicted: 3:30
+2026-07-29 15:45:09.844 | INFO     | __main__:_log_new_class_confusion:199 -       true_class= 4 (n= 30) -> predicted: 4:30
+2026-07-29 15:45:09.844 | INFO     | __main__:_log_new_class_confusion:199 -       true_class= 5 (n= 30) -> predicted: 5:30
+2026-07-29 15:45:09.844 | INFO     | __main__:_log_new_class_confusion:199 -       true_class= 6 (n= 30) -> predicted: 6:30
+2026-07-29 15:45:09.844 | INFO     | __main__:_log_new_class_confusion:199 -       true_class= 7 (n= 30) -> predicted: 7:30
+2026-07-29 15:45:09.844 | INFO     | __main__:_log_new_class_confusion:199 -       true_class= 8 (n= 30) -> predicted: 7:30  <-- MERGED
+2026-07-29 15:45:09.845 | INFO     | __main__:_log_new_class_confusion:210 -       -> class 8 mostly (30/30) absorbed into class 7 [same parent (sibling)]
+2026-07-29 15:45:09.845 | ERROR    | __main__:<module>:973 - FAILED: test_10_semisup_hierarchical_seed_probe_new -> semi-sup hierarchical discovery failed for: [('spherical', ['new_too_low=0.8333']), ('hyperbolic', ['new_too_low=0.8333'])]
+2026-07-29 15:45:09.845 | INFO     | __main__:test_11_seeding_determinism:743 - ============================================================
+2026-07-29 15:45:09.845 | INFO     | __main__:test_11_seeding_determinism:744 - TEST 11 — same seed reproduces identical labels/centroids
+2026-07-29 15:45:09.845 | INFO     | __main__:test_11_seeding_determinism:745 - ============================================================
+2026-07-29 15:45:11.098 | INFO     | __main__:test_11_seeding_determinism:769 -   identical seed -> identical labels/centroids/inertia across 2 calls — OK
+2026-07-29 15:45:11.726 | INFO     | __main__:test_11_seeding_determinism:779 -   different seed gives different result: False (informational only -- False is expected/OK on easy, well-separated data)
+2026-07-29 15:45:11.726 | INFO     | __main__:test_12_multirestart_beats_single:791 - ============================================================
+2026-07-29 15:45:11.726 | INFO     | __main__:test_12_multirestart_beats_single:792 - TEST 12 — n_init=5 inertia <= n_init=1 inertia, averaged over trials
+2026-07-29 15:45:11.726 | INFO     | __main__:test_12_multirestart_beats_single:793 - ============================================================
+2026-07-29 15:45:11.851 | INFO     | __main__:test_12_multirestart_beats_single:811 -   n_init=5 matched-or-beat n_init=1 in 10/10 trials
+2026-07-29 15:45:11.852 | INFO     | __main__:test_13_hyperbolic_generator_device_regression:824 - ============================================================
+2026-07-29 15:45:11.852 | INFO     | __main__:test_13_hyperbolic_generator_device_regression:825 - TEST 13 — hyperbolic generator device correctness (CUDA regression guard)
+2026-07-29 15:45:11.852 | INFO     | __main__:test_13_hyperbolic_generator_device_regression:826 - ============================================================
+2026-07-29 15:45:12.115 | INFO     | __main__:test_13_hyperbolic_generator_device_regression:839 -   [cpu] seeded hyperbolic fit_mix completed without device errors — OK
+2026-07-29 15:45:12.291 | INFO     | __main__:test_13_hyperbolic_generator_device_regression:839 -   [cuda] seeded hyperbolic fit_mix completed without device errors — OK
+2026-07-29 15:45:12.292 | INFO     | __main__:test_14_pinned_centroid_drift:847 - ============================================================
+2026-07-29 15:45:12.292 | INFO     | __main__:test_14_pinned_centroid_drift:848 - TEST 14 — pinned old-class centroid drift (seed-only vs converged)
+2026-07-29 15:45:12.292 | INFO     | __main__:test_14_pinned_centroid_drift:849 - ============================================================
+2026-07-29 15:45:12.300 | INFO     | __main__:test_14_pinned_centroid_drift:882 -   [euclidean] class 0: seed-vs-final centroid drift = 0.1005
+2026-07-29 15:45:12.300 | INFO     | __main__:test_14_pinned_centroid_drift:882 -   [euclidean] class 1: seed-vs-final centroid drift = 0.0918
+2026-07-29 15:45:12.300 | INFO     | __main__:test_14_pinned_centroid_drift:882 -   [euclidean] class 2: seed-vs-final centroid drift = 0.0930
+2026-07-29 15:45:12.308 | INFO     | __main__:test_14_pinned_centroid_drift:882 -   [spherical] class 0: seed-vs-final centroid drift = 0.0001
+2026-07-29 15:45:12.308 | INFO     | __main__:test_14_pinned_centroid_drift:882 -   [spherical] class 1: seed-vs-final centroid drift = 0.0000
+2026-07-29 15:45:12.308 | INFO     | __main__:test_14_pinned_centroid_drift:882 -   [spherical] class 2: seed-vs-final centroid drift = 0.0001
+2026-07-29 15:45:13.008 | INFO     | __main__:test_14_pinned_centroid_drift:882 -   [hyperbolic] class 0: seed-vs-final centroid drift = 0.3979
+2026-07-29 15:45:13.018 | INFO     | __main__:test_14_pinned_centroid_drift:882 -   [hyperbolic] class 1: seed-vs-final centroid drift = 0.2354
+2026-07-29 15:45:13.028 | INFO     | __main__:test_14_pinned_centroid_drift:882 -   [hyperbolic] class 2: seed-vs-final centroid drift = 0.4006
+2026-07-29 15:45:13.028 | INFO     | __main__:test_15_frechet_clip_reduces_drift:890 - ============================================================
+2026-07-29 15:45:13.028 | INFO     | __main__:test_15_frechet_clip_reduces_drift:891 - TEST 15 — frechet_clip_norm sweep: does it reduce hyperbolic drift?
+2026-07-29 15:45:13.028 | INFO     | __main__:test_15_frechet_clip_reduces_drift:892 - ============================================================
+2026-07-29 15:45:13.749 | INFO     | __main__:test_15_frechet_clip_reduces_drift:938 -   clip=  None | mean_drift=0.3447 | probe=1.0000 | new=0.8333
+2026-07-29 15:45:14.507 | INFO     | __main__:test_15_frechet_clip_reduces_drift:938 -   clip=   2.0 | mean_drift=0.3447 | probe=1.0000 | new=0.8333
+2026-07-29 15:45:15.263 | INFO     | __main__:test_15_frechet_clip_reduces_drift:938 -   clip=   1.0 | mean_drift=0.3447 | probe=1.0000 | new=0.8333
+2026-07-29 15:45:16.001 | INFO     | __main__:test_15_frechet_clip_reduces_drift:938 -   clip=   0.5 | mean_drift=0.3404 | probe=1.0000 | new=0.8333
+2026-07-29 15:45:16.758 | INFO     | __main__:test_15_frechet_clip_reduces_drift:938 -   clip=  0.25 | mean_drift=0.4023 | probe=0.9556 | new=0.8333
+2026-07-29 15:45:16.758 | INFO     | __main__:<module>:979 - ============================================================
+2026-07-29 15:45:16.758 | ERROR    | __main__:<module>:981 - 2/16 kmeans diagnostic tests FAILED: ['test_9_unsupervised_hierarchical_recovery', 'test_10_semisup_hierarchical_seed_probe_new']

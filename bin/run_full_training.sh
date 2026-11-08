@@ -26,6 +26,7 @@ python main.py experiment=SupervisedE2E_Normal_bias \
 
 # ## ----- Contrastive Pretraining -----
 
+
 # # Euclidean ViT
 # python main.py experiment=EucViT_Heavy_DotProduct \
 #     fast_dev_run=False \
@@ -39,7 +40,48 @@ python main.py experiment=SupervisedE2E_Normal_bias \
 #     optimizer.warmup_epochs=15 \
 #     trainer.early_stopping_patience=null \
 
+<<<<<<< HEAD
 # python main.py experiment=EucViT \
+=======
+
+# Euclidean ViT
+python main.py experiment=EucViT_OCTHeavy_DotProduct \
+    fast_dev_run=False \
+    model=vit \
+    space=euclidean \
+    augmentations=oct_heavy \
+    training_mode=contrastive \
+    optimizer.lr=1e-4 \
+    optimizer.weight_decay=$WEIGHTDECAY \
+    trainer.epochs=300 \
+    optimizer.warmup_epochs=15 \
+    trainer.early_stopping_patience=null \
+    
+WEIGHTDECAY="1e-4"
+AUG="normal"
+LR="1e-3"
+PRETRAINED_EXPERIMENT="EucViT_OCTHeavy_DotProduct"
+EXP_NAME="${PRETRAINED_EXPERIMENT}_Euclidean_LINEVAL_${AUG}_LR${LR}"
+python  main.py \
+    experiment=$PRETRAINED_EXPERIMENT \
+    fast_dev_run=False \
+    ++wandb.mode=online \
+    ++wandb.run_name=$EXP_NAME \
+    ++hydra.run.dir=results/$PRETRAINED_EXPERIMENT/$EXP_NAME/linear_eval \
+    augmentations=$AUG \
+    optimizer.lr=$LR \
+    space=euclidean \
+    model=vit \
+    training_mode=supervised \
+    optimizer.weight_decay=$WEIGHTDECAY \
+    optimizer.regularization=null \
+    optimizer.warmup_epochs=10 \
+    trainer.epochs=100 \
+    optimizer.warmup_epochs=15 \
+    trainer.early_stopping_patience=null \
+
+# python main.py experiment=EucViT_OCTHeavy_DotProduct \
+>>>>>>> origin/category_discovery
 #     fast_dev_run=False \
 #     model=vit \
 #     space=euclidean \
@@ -283,103 +325,103 @@ python main.py experiment=SupervisedE2E_Normal_bias \
 
 
 
-# HypViT_Heavy
-PRETRAINED_EXPERIMENT="HypViT_Heavy"
+# # HypViT_Heavy
+# PRETRAINED_EXPERIMENT="HypViT_Heavy"
 
-SPACES=("hyperbolic")
-AUGMENTATIONS=("normal" "oct_normal")
-LEARNINGRATE=("1e-3" "1e-4" "1e-5")
-RIEMANNIAN=("False" "True")
+# SPACES=("hyperbolic")
+# AUGMENTATIONS=("normal" "oct_normal")
+# LEARNINGRATE=("1e-3" "1e-4" "1e-5")
+# RIEMANNIAN=("False" "True")
 
-for SPACE in "${SPACES[@]}"; do
-    for AUG in "${AUGMENTATIONS[@]}"; do
-        for LR in "${LEARNINGRATE[@]}"; do
-            for RIEMAN in "${RIEMANNIAN[@]}"; do
-                EXP_NAME="${PRETRAINED_EXPERIMENT}_LINEVAL_${AUG}_LR${LR}"
+# for SPACE in "${SPACES[@]}"; do
+#     for AUG in "${AUGMENTATIONS[@]}"; do
+#         for LR in "${LEARNINGRATE[@]}"; do
+#             for RIEMAN in "${RIEMANNIAN[@]}"; do
+#                 EXP_NAME="${PRETRAINED_EXPERIMENT}_LINEVAL_${AUG}_LR${LR}"
                 
-                if [ "$RIEMAN" == "True" ]; then
-                    EXP_NAME="${EXP_NAME}_RIEMANNIAN"
-                fi
+#                 if [ "$RIEMAN" == "True" ]; then
+#                     EXP_NAME="${EXP_NAME}_RIEMANNIAN"
+#                 fi
 
-                echo "------------------------------------------------"
-                echo "⚡ Running: $EXP_NAME"
-                echo "------------------------------------------------"
+#                 echo "------------------------------------------------"
+#                 echo "⚡ Running: $EXP_NAME"
+#                 echo "------------------------------------------------"
 
 
-                # Parameters
-                CMD="python main.py \
-                    experiment=$PRETRAINED_EXPERIMENT \
-                    ++fast_dev_run=False \
-                    ++wandb.mode=online \
-                    ++wandb.run_name=$EXP_NAME \
-                    ++hydra.run.dir=results/$PRETRAINED_EXPERIMENT/$EXP_NAME/linear_eval \
-                    space=$SPACE \
-                    augmentations=$AUG \
-                    training_mode=supervised \
-                    trainer.eval_frequency=5 \
-                    trainer.epochs=100 \
-                    trainer.early_stopping_patience=15 \
-                    optimizer.warmup_epochs=10 \
-                    optimizer.lr=$LR \
-                    optimizer.riemannian=$RIEMAN \
-                    optimizer.weight_decay=$WEIGHTDECAY"\
+#                 # Parameters
+#                 CMD="python main.py \
+#                     experiment=$PRETRAINED_EXPERIMENT \
+#                     ++fast_dev_run=False \
+#                     ++wandb.mode=online \
+#                     ++wandb.run_name=$EXP_NAME \
+#                     ++hydra.run.dir=results/$PRETRAINED_EXPERIMENT/$EXP_NAME/linear_eval \
+#                     space=$SPACE \
+#                     augmentations=$AUG \
+#                     training_mode=supervised \
+#                     trainer.eval_frequency=5 \
+#                     trainer.epochs=100 \
+#                     trainer.early_stopping_patience=15 \
+#                     optimizer.warmup_epochs=10 \
+#                     optimizer.lr=$LR \
+#                     optimizer.riemannian=$RIEMAN \
+#                     optimizer.weight_decay=$WEIGHTDECAY"\
 
                     
 
-                eval $CMD
+#                 eval $CMD
 
-                echo -e "✅ Finished: $EXP_NAME\n"
-            done
-        done
-    done
-done
+#                 echo -e "✅ Finished: $EXP_NAME\n"
+#             done
+#         done
+#     done
+# done
 
-# HypViT_OCTHeavy
-PRETRAINED_EXPERIMENT="HypViT_OCTHeavy"
+# # HypViT_OCTHeavy
+# PRETRAINED_EXPERIMENT="HypViT_OCTHeavy"
 
-SPACES=("hyperbolic")
-AUGMENTATIONS=("normal" "oct_normal")
-LEARNINGRATE=("1e-3" "1e-4" "1e-5")
+# SPACES=("hyperbolic")
+# AUGMENTATIONS=("normal" "oct_normal")
+# LEARNINGRATE=("1e-3" "1e-4" "1e-5")
 
-for SPACE in "${SPACES[@]}"; do
-    for AUG in "${AUGMENTATIONS[@]}"; do
-        for LR in "${LEARNINGRATE[@]}"; do
-            for RIEMAN in "${RIEMANNIAN[@]}"; do
-                EXP_NAME="${PRETRAINED_EXPERIMENT}_LINEVAL_${AUG}_LR${LR}"
-                if [ "$RIEMAN" == "True" ]; then
-                    EXP_NAME="${EXP_NAME}_RIEMANNIAN"
-                fi
+# for SPACE in "${SPACES[@]}"; do
+#     for AUG in "${AUGMENTATIONS[@]}"; do
+#         for LR in "${LEARNINGRATE[@]}"; do
+#             for RIEMAN in "${RIEMANNIAN[@]}"; do
+#                 EXP_NAME="${PRETRAINED_EXPERIMENT}_LINEVAL_${AUG}_LR${LR}"
+#                 if [ "$RIEMAN" == "True" ]; then
+#                     EXP_NAME="${EXP_NAME}_RIEMANNIAN"
+#                 fi
                 
-                echo "------------------------------------------------"
-                echo "⚡ Running: $EXP_NAME"
-                echo "------------------------------------------------"
+#                 echo "------------------------------------------------"
+#                 echo "⚡ Running: $EXP_NAME"
+#                 echo "------------------------------------------------"
 
 
-                # Parameters
-                CMD="python main.py \
-                    experiment=$PRETRAINED_EXPERIMENT \
-                    ++fast_dev_run=False \
-                    ++wandb.mode=online \
-                    ++wandb.run_name=$EXP_NAME \
-                    ++hydra.run.dir=results/$PRETRAINED_EXPERIMENT/$EXP_NAME/linear_eval \
-                    space=$SPACE \
-                    augmentations=$AUG \
-                    training_mode=supervised \
-                    trainer.eval_frequency=5 \
-                    trainer.epochs=100 \
-                    trainer.early_stopping_patience=15 \
-                    optimizer.warmup_epochs=10 \
-                    optimizer.lr=$LR \
-                    optimizer.riemannian=$RIEMAN \
-                    optimizer.weight_decay=$WEIGHTDECAY"\
+#                 # Parameters
+#                 CMD="python main.py \
+#                     experiment=$PRETRAINED_EXPERIMENT \
+#                     ++fast_dev_run=False \
+#                     ++wandb.mode=online \
+#                     ++wandb.run_name=$EXP_NAME \
+#                     ++hydra.run.dir=results/$PRETRAINED_EXPERIMENT/$EXP_NAME/linear_eval \
+#                     space=$SPACE \
+#                     augmentations=$AUG \
+#                     training_mode=supervised \
+#                     trainer.eval_frequency=5 \
+#                     trainer.epochs=100 \
+#                     trainer.early_stopping_patience=15 \
+#                     optimizer.warmup_epochs=10 \
+#                     optimizer.lr=$LR \
+#                     optimizer.riemannian=$RIEMAN \
+#                     optimizer.weight_decay=$WEIGHTDECAY"\
                     
 
                     
 
-                eval $CMD
+#                 eval $CMD
 
-                echo -e "✅ Finished: $EXP_NAME\n"
-            done
-        done
-    done
-done
+#                 echo -e "✅ Finished: $EXP_NAME\n"
+#             done
+#         done
+#     done
+# done

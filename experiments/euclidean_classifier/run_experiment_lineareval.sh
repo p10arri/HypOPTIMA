@@ -54,6 +54,7 @@ python  main.py \
     optimizer.warmup_epochs=15 \
     trainer.early_stopping_patience=null \
 
+<<<<<<< HEAD
 PRETRAINED_EXPERIMENT="EucViT_OCTHeavy"
 EXP_NAME="${PRETRAINED_EXPERIMENT}_LINEVAL_${AUG}_LR${LR}"
 python  main.py \
@@ -74,4 +75,6 @@ python  main.py \
     optimizer.warmup_epochs=15 \
     trainer.early_stopping_patience=null \
 
+=======
+>>>>>>> origin/category_discovery
 python -m experiments.euclidean_classifier.run_evaluation_euclidean_classifier

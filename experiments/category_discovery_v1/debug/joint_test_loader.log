@@ -1,0 +1,326 @@
+
+==========================================================================================
+CHECK 1 -- SOURCE CODE of OCTCategoryDiscoveryLoader (v1)
+==========================================================================================
+
+--- OCTCategoryDiscoveryLoader.__init__ ----------------------------------------
+    def __init__(
+        self,
+        nineclasses_builder: NineClassesDatasetLoader,
+        kermany_builder: KermanyDatasetLoader,
+        test_transform: Callable,
+        train_transform_labeled: Optional[Callable] = None,    # Expected: normal (1 view)
+        train_transform_unlabeled: Optional[Callable] = None,  # Expected: heavy (2 views)         
+        seed: int = 42,
+        labeled_sampler_kind: Literal["weighted", "p_k"] = "weighted",
+        p_k_k_per_class: int = 8, 
+    ):
+        self.nineclasses_builder = nineclasses_builder
+        self.kermany_builder = kermany_builder
+        self.seed = seed
+
+        self.train_transform_labeled = train_transform_labeled or test_transform
+        self.train_transform_unlabeled = train_transform_unlabeled or test_transform
+        self.test_transform = test_transform
+
+
+        self.labeled_sampler_kind = labeled_sampler_kind
+        self.p_k_k_per_class = int(p_k_k_per_class)
+
+        self.labeled_train_loader = None
+        self.unlabeled_train_loader = None
+        self.labeled_val_loader = None
+        self.unlabeled_val_loader = None
+
+
+--- OCTCategoryDiscoveryLoader.build_dataloaders ----------------------------------------
+    def build_dataloaders(self):
+        nc_train, nc_val, _ = self.nineclasses_builder.build_dataloaders()
+        km_train, km_val, _ = self.kermany_builder.build_dataloaders()
+
+        # 50/50 kermany split with cnv all in unlabeled
+        km_train_labeled_raw, km_train_unlabeled_raw = self._partition_kermany_dataset(km_train.dataset)
+        km_val_labeled_raw, km_val_unlabeled_raw = self._partition_kermany_dataset(km_val.dataset)
+
+        # Remap labels
+        km_train_labeled_remap = UnifiedDatasetWrapper(KermanyLabelRemapper(km_train_labeled_raw))
+        km_train_unlabeled_remap = UnifiedDatasetWrapper(KermanyLabelRemapper(km_train_unlabeled_raw))
+        nc_train_unlabeled_remap = UnifiedDatasetWrapper(nc_train.dataset, default_label_name="nineclasses_unknown")
+
+        km_val_labeled_remap = UnifiedDatasetWrapper(KermanyLabelRemapper(km_val_labeled_raw))
+        km_val_unlabeled_remap = UnifiedDatasetWrapper(KermanyLabelRemapper(km_val_unlabeled_raw))
+        nc_val_unlabeled_remap = UnifiedDatasetWrapper(nc_val.dataset, default_label_name="nineclasses_unknown")
+
+        # Inject augmentations
+        # 1 view
+        km_train_labeled_ds = AugmentationDatasetWrapper(km_train_labeled_remap, self.train_transform_labeled)
+        km_val_labeled_ds = AugmentationDatasetWrapper(km_val_labeled_remap, self.test_transform)
+        # 2 views
+        km_train_unlabeled_ds = AugmentationDatasetWrapper(km_train_unlabeled_remap, self.train_transform_unlabeled)
+        km_val_unlabeled_ds = AugmentationDatasetWrapper(km_val_unlabeled_remap, self.test_transform)
+
+        nc_train_unlabeled_ds = AugmentationDatasetWrapper(nc_train_unlabeled_remap, self.train_transform_unlabeled)
+        nc_val_unlabeled_ds = AugmentationDatasetWrapper(nc_val_unlabeled_remap, self.test_transform)
+        
+        # Inject data source
+        km_train_labeled_ds = SourceTaggingDataset(km_train_labeled_ds, "labeled")
+        km_val_labeled_ds = SourceTaggingDataset(km_val_labeled_ds, "labeled")
+
+        km_train_unlabeled_ds = SourceTaggingDataset(km_train_unlabeled_ds, "unlabeled")
+        km_val_unlabeled_ds = SourceTaggingDataset(km_val_unlabeled_ds, "unlabeled")
+        
+        nc_train_unlabeled_ds = SourceTaggingDataset(nc_train_unlabeled_ds, "unlabeled")
+        nc_val_unlabeled_ds = SourceTaggingDataset(nc_val_unlabeled_ds, "unlabeled")
+
+        # Build Joint Unlabeled Dataset: 100% NineClasses + 50% Kermany Residuals
+        joint_unlabeled_train_ds = ConcatDataset([nc_train_unlabeled_ds, km_train_unlabeled_ds])
+        joint_unlabeled_val_ds = ConcatDataset([nc_val_unlabeled_ds, km_val_unlabeled_ds])
+
+        # Apply sampler
+        sampler_kind = self.labeled_sampler_kind
+        logger.info(f"[OCTCategoryDiscoveryLoader] labeled sampler = {sampler_kind!r}")
+
+        if sampler_kind == "weighted":
+            self.labeled_train_loader = DataLoader(
+                km_train_labeled_ds,
+                batch_size=self.kermany_builder.batch_size,
+                sampler=CDWeightedRandomSampler(km_train_labeled_ds),
+                shuffle=False,
+                num_workers=self.kermany_builder.num_workers,
+                pin_memory=self.kermany_builder.pin_memory,
+                drop_last=True,
+            )
+        elif sampler_kind == "p_k":
+            self.labeled_train_loader = DataLoader(
+                km_train_labeled_ds,
+                batch_sampler=CDAllClassesKSampler(
+                    km_train_labeled_ds,
+                    k_per_class=self.p_k_k_per_class,
+                    seed=self.seed,
+                ),
+                num_workers=self.kermany_builder.num_workers,
+                pin_memory=self.kermany_builder.pin_memory,
+            )
+        
+        else:
+            raise ValueError(
+                f"Unknown labeled_sampler_kind={sampler_kind!r}. "
+                f"Expected 'weighted' or 'p_k'."
+            )
+        
+        # Per-source sample balancing: Kermany ~57% larger than NineClasses
+        nc_len = len(nc_train_unlabeled_ds)
+        km_len = len(km_train_unlabeled_ds)
+        weights = ([1.0 / nc_len] * nc_len) + ([1.0 / km_len] * km_len)
+        unlabeled_sampler = WeightedRandomSampler(
+            weights=torch.DoubleTensor(weights),
+            num_samples=nc_len + km_len,
+            replacement=True,
+        )
+        logger.info(
+            f"[OCTCategoryDiscoveryLoader] unlabeled source balancing: "
+            f"NineClasses={nc_len}, Kermany={km_len}, "
+            f"expected batch ratio ≈ 50/50"
+        )
+
+        self.unlabeled_train_loader = DataLoader(
+            joint_unlabeled_train_ds,
+            batch_size=self.nineclasses_builder.batch_size,
+            shuffle=False,
+            sampler=unlabeled_sampler,
+            num_workers=self.nineclasses_builder.num_workers,
+            pin_memory=self.nineclasses_builder.pin_memory,
+            drop_last=True
+        )
+        
+        # Validation
+        self.labeled_val_loader = DataLoader(
+            km_val_labeled_ds,
+            batch_size=self.kermany_builder.batch_size,
+            shuffle=False, # sequential
+            num_workers=self.kermany_builder.num_workers,
+            pin_memory=self.kermany_builder.pin_memory
+        )
+
+        self.unlabeled_val_loader = DataLoader(
+            joint_unlabeled_val_ds,
+            batch_size=self.nineclasses_builder.batch_size,
+            shuffle=False,
+            num_workers=self.nineclasses_builder.num_workers,
+            pin_memory=self.nineclasses_builder.pin_memory
+        )
+
+        return (
+            self.labeled_train_loader,
+            self.unlabeled_train_loader,
+            self.labeled_val_loader,
+            self.unlabeled_val_loader
+        )
+
+
+--- OCTCategoryDiscoveryLoader.build_joint_train_loader ----------------------------------------
+    def build_joint_train_loader(self):
+        if self.labeled_train_loader is None or self.unlabeled_train_loader is None:
+            self.build_dataloaders()
+        return JointLoader(self.labeled_train_loader, self.unlabeled_train_loader)
+
+
+--- OCTCategoryDiscoveryLoader.build_joint_test_loader ----------------------------------------
+    def build_joint_test_loader(self):
+        if self.labeled_val_loader is None or self.unlabeled_val_loader is None:
+            self.build_dataloaders()
+
+        ds_labeled_val = EvalDatasetWrapper(self.labeled_val_loader.dataset)
+        ds_unlabeled_val = EvalDatasetWrapper(self.unlabeled_val_loader.dataset)
+
+        joint_dataset = ConcatDataset([ds_labeled_val, ds_unlabeled_val])
+        
+        return DataLoader(
+            joint_dataset,
+            batch_size=self.kermany_builder.batch_size,
+            shuffle=False,
+            num_workers=self.kermany_builder.num_workers,
+            pin_memory=self.kermany_builder.pin_memory
+        )
+
+
+--- OCTCategoryDiscoveryLoader.build_joint_test_full_loader ----------------------------------------
+    def build_joint_test_full_loader(self):
+        #  joint eval set from the WHOLE of each source (train + val + test) 
+ 
+        # Full datasets
+        nc_train, nc_val, nc_test = self.nineclasses_builder.build_dataloaders()
+        km_train, km_val, km_test = self.kermany_builder.build_dataloaders()
+ 
+        # NineClasses
+        nc_full = ConcatDataset([
+            nc_train.dataset, nc_val.dataset, nc_test.dataset
+        ])
+ 
+        # Kermany partition per split
+        km_lab_parts, km_unlab_parts = [], []
+        for km_split in (km_train.dataset, km_val.dataset, km_test.dataset):
+            lab_sub, unlab_sub = self._partition_kermany_dataset(km_split)
+            km_lab_parts.append(lab_sub)
+            km_unlab_parts.append(unlab_sub)
+        km_labeled_raw = ConcatDataset(km_lab_parts)
+        km_unlabeled_raw = ConcatDataset(km_unlab_parts)
+ 
+        # Remap labels into the unified space
+        km_labeled_remap = UnifiedDatasetWrapper(KermanyLabelRemapper(km_labeled_raw))
+        km_unlabeled_remap = UnifiedDatasetWrapper(KermanyLabelRemapper(km_unlabeled_raw))
+        nc_unlabeled_remap = UnifiedDatasetWrapper(nc_full, default_label_name="nineclasses_unknown")
+ 
+        # Single eval view
+        km_labeled_ds = AugmentationDatasetWrapper(km_labeled_remap, self.test_transform)
+        km_unlabeled_ds = AugmentationDatasetWrapper(km_unlabeled_remap, self.test_transform)
+        nc_unlabeled_ds = AugmentationDatasetWrapper(nc_unlabeled_remap, self.test_transform)
+
+        km_labeled_ds = SourceTaggingDataset(km_labeled_ds, "labeled")
+        km_unlabeled_ds = SourceTaggingDataset(km_unlabeled_ds, "unlabeled")
+        nc_unlabeled_ds = SourceTaggingDataset(nc_unlabeled_ds, "unlabeled")
+ 
+        # Concatenate
+        ds_labeled = EvalDatasetWrapper(km_labeled_ds)
+        ds_km_unlabeled = EvalDatasetWrapper(km_unlabeled_ds)
+        ds_nc_unlabeled = EvalDatasetWrapper(nc_unlabeled_ds)
+ 
+        joint_dataset = ConcatDataset([ds_labeled, ds_km_unlabeled, ds_nc_unlabeled])
+ 
+        logger.info(
+            f"[OCTCategoryDiscoveryLoader] FULL joint test set | "
+            f"NineClasses(all)={len(nc_full)} "
+            f"Kermany labeled={len(km_labeled_raw)} unlabeled={len(km_unlabeled_raw)} "
+            f"total={len(joint_dataset)}"
+        )
+ 
+        return DataLoader(
+            joint_dataset,
+            batch_size=self.kermany_builder.batch_size,
+            shuffle=False,
+            num_workers=self.kermany_builder.num_workers,
+            pin_memory=self.kermany_builder.pin_memory
+        )
+
+
+--- KermanyDatasetLoader.build_dataloaders ----------------------------------------
+    def build_dataloaders(self, sampler=None, batch_sampler=None):
+        if self.train_dataset is None:
+            self.build_datasets()
+
+        loader_args = {
+            "dataset": self.train_dataset,
+            "num_workers": self.num_workers,
+            "pin_memory": self.pin_memory,
+        }
+
+        if batch_sampler is not None:
+            loader_args["batch_sampler"] = batch_sampler
+        else:
+            loader_args["batch_size"] = self.batch_size
+            loader_args["sampler"] = sampler
+            loader_args["shuffle"] = (sampler is None)
+            loader_args["drop_last"] = self.drop_last
+
+        train_loader = DataLoader(**loader_args)
+
+        val_loader = DataLoader(
+            self.val_dataset,
+            batch_size=self.batch_size,
+            shuffle=False,
+            num_workers=self.num_workers,
+            pin_memory=self.pin_memory
+        )
+
+        test_loader = DataLoader(
+            self.test_dataset,
+            batch_size=self.batch_size,
+            shuffle=False,
+            num_workers=self.num_workers,
+            pin_memory=self.pin_memory
+        )
+
+        return train_loader, val_loader, test_loader
+
+2026-07-15 15:47:00.363 | INFO     | __main__:load_any_experiment_config:115 - Using config from experiment 'EucViT_CD_finetuned': results/EucViT_CD/pretrain/.hydra/config.yaml
+2026-07-15 15:47:00.386 | INFO     | experiments.category_discovery_v1.src.cd_trainer:seed_all:34 - Set random seed to 42
+
+==========================================================================================
+CHECK 2 -- EMPIRICAL OVERLAP between eval loaders
+==========================================================================================
+2026-07-15 15:47:00.406 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:380 - [KermanyDatasetLoader] TRAIN: 5585 -> 2792 rows (removed CNV=0, half='second', first=2793 second=2792)
+2026-07-15 15:47:00.416 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:380 - [KermanyDatasetLoader] VAL: 4629 -> 2314 rows (removed CNV=0, half='second', first=2315 second=2314)
+2026-07-15 15:47:00.422 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:380 - [KermanyDatasetLoader] TEST: 685 -> 342 rows (removed CNV=0, half='second', first=343 second=342)
+  [anchor] KermanyDatasetLoader (split_half='second') raw sizes: train=2792  val=2314  test=342
+  (compare the joint-loader sizes below against these three numbers)
+2026-07-15 15:47:00.451 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:380 - [KermanyDatasetLoader] TRAIN: 5585 -> 2792 rows (removed CNV=0, half='second', first=2793 second=2792)
+2026-07-15 15:47:00.460 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:380 - [KermanyDatasetLoader] VAL: 4629 -> 2314 rows (removed CNV=0, half='second', first=2315 second=2314)
+2026-07-15 15:47:00.463 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:380 - [KermanyDatasetLoader] TEST: 685 -> 342 rows (removed CNV=0, half='second', first=343 second=342)
+2026-07-15 15:47:00.464 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:244 - [OCTCategoryDiscoveryLoader] labeled sampler = 'weighted'
+2026-07-15 15:47:00.464 | INFO     | experiments.category_discovery.cd_src.cd_sampler:__init__:88 - [CDWeightedRandomSampler] classes=[10, 11, 12] counts=[172, 171, 858] weights=['0.00581', '0.00585', '0.00117']
+2026-07-15 15:47:00.465 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:283 - [OCTCategoryDiscoveryLoader] unlabeled source balancing: NineClasses=2502, Kermany=1591, expected batch ratio ≈ 50/50
+2026-07-15 15:47:00.485 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:380 - [KermanyDatasetLoader] TRAIN: 5585 -> 2792 rows (removed CNV=0, half='second', first=2793 second=2792)
+2026-07-15 15:47:00.493 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:380 - [KermanyDatasetLoader] VAL: 4629 -> 2314 rows (removed CNV=0, half='second', first=2315 second=2314)
+2026-07-15 15:47:00.497 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:380 - [KermanyDatasetLoader] TEST: 685 -> 342 rows (removed CNV=0, half='second', first=343 second=342)
+2026-07-15 15:47:00.497 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:244 - [OCTCategoryDiscoveryLoader] labeled sampler = 'weighted'
+2026-07-15 15:47:00.498 | INFO     | experiments.category_discovery.cd_src.cd_sampler:__init__:88 - [CDWeightedRandomSampler] classes=[10, 11, 12] counts=[172, 171, 858] weights=['0.00581', '0.00585', '0.00117']
+2026-07-15 15:47:00.498 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_dataloaders:283 - [OCTCategoryDiscoveryLoader] unlabeled source balancing: NineClasses=2502, Kermany=1591, expected batch ratio ≈ 50/50
+
+  build_joint_test_loader() instance A (~run_finetune.py):                    size = 3148
+  build_joint_test_loader() instance B (~run_category_discovery_evaluation.py): size = 3148
+  identity keys found on samples: A=['idx']  B=['idx']
+  overlap(A, B) = 2314 / 2314 samples (100.0%)
+  -> VERDICT: build_joint_test_loader() is DETERMINISTIC across independent instances (same seed -> same rows). run_finetune.py's eval_loader and run_category_discovery_evaluation.py's DEFAULT (TEST_FULL=False) eval_loader draw from THE SAME DATA -- best_model.pt was selected on the rows you later report metrics on.
+2026-07-15 15:47:59.316 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:380 - [KermanyDatasetLoader] TRAIN: 5585 -> 2792 rows (removed CNV=0, half='second', first=2793 second=2792)
+2026-07-15 15:47:59.324 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:380 - [KermanyDatasetLoader] VAL: 4629 -> 2314 rows (removed CNV=0, half='second', first=2315 second=2314)
+2026-07-15 15:47:59.328 | INFO     | experiments.category_discovery_v1.src.kermany_dataset_builder:_filter_split:380 - [KermanyDatasetLoader] TEST: 685 -> 342 rows (removed CNV=0, half='second', first=343 second=342)
+2026-07-15 15:47:59.329 | INFO     | experiments.category_discovery_v1.src.joint_loader:build_joint_test_full_loader:387 - [OCTCategoryDiscoveryLoader] FULL joint test set | NineClasses(all)=4766 Kermany labeled=2321 unlabeled=3127 total=10214
+
+  build_joint_test_full_loader() (TEST_FULL=True path): size = 10214
+  identity keys found on samples: C=['idx']
+  overlap(test_loader A, test_full_loader C) = 2314 / 2314 of A's samples also appear in C (100.0%)
+  -> VERDICT: test_full_loader is a SUPERSET of test_loader (e.g. val+test combined) -- TEST_FULL=True DOES reach additional held-out data beyond what run_finetune.py already saw during training. Flipping TEST_FULL=True is a plausible fix.
+
+==========================================================================================
+DONE. Cross-reference CHECK 1's source code against CHECK 2's empirical verdict -- they should agree.
+==========================================================================================
