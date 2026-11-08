@@ -1,0 +1,6 @@
+img,PatientID,label,label_int,n_frames
+/home/optima/q63pdiez/optima/git/HypOPTIMA/OPTIMA/processed/kermany_TEST/test/img_1.npz,3808130,DME,1,1
+/home/optima/q63pdiez/optima/git/HypOPTIMA/OPTIMA/processed/kermany_TEST/test/img_2.npz,420724,NORMAL,3,1
+/home/optima/q63pdiez/optima/git/HypOPTIMA/OPTIMA/processed/kermany_TEST/test/img_3.npz,657432,DME,1,2
+/home/optima/q63pdiez/optima/git/HypOPTIMA/OPTIMA/processed/kermany_TEST/test/img_4.npz,6486712,DME,1,2
+/home/optima/q63pdiez/optima/git/HypOPTIMA/OPTIMA/processed/kermany_TEST/test/img_5.npz,8941358,CNV,0,1
